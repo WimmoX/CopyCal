@@ -439,6 +439,8 @@
     if (start.allDay) {
       if (allDay && !allDay.checked) { await step(allDay, 'hele dag'); await sleep(500); }
       await typeInto(field(FIELD.startDate), fmtDate(start.date), 'datum');
+      // The default new event can run past midnight (late in the evening), which makes "all day" two days.
+      await typeInto(field(FIELD.endDate), fmtDate(start.date), 'einddatum');
     } else {
       const t = [...item.when.split('⋅')[1].matchAll(/(\d{1,2}):(\d{2})/g)];
       const end = new Date(start.date);
