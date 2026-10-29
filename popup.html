@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { font: 13px system-ui, sans-serif; width: 340px; margin: 12px; }
+    label { display: block; margin: 8px 0 2px; }
+    select { width: 100%; margin-top: 3px; }
+    input[type=text], input[type=number], textarea { width: 100%; box-sizing: border-box; padding: 4px; }
+    .check { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+    .buttons { display: flex; gap: 8px; margin: 12px 0 8px; }
+    button { flex: 1; padding: 6px; }
+    #status { color: #b00; min-height: 1em; }
+    #log { background: #f4f4f4; height: 220px; overflow-y: auto; white-space: pre-wrap; padding: 6px; font: 11px ui-monospace, monospace; }
+    small { color: #666; }
+  </style>
+</head>
+<body>
+  <div id="header"><strong>CopyCal</strong> <small id="version"></small></div>
+  <label for="source">Bronagenda <small>(agenda-ID, meestal je e-mailadres)</small></label>
+  <input type="text" id="source" placeholder="bijv. naam@werk.nl">
+  <select id="sourcePick" data-for="source"><option value="">Kies uit agenda's in beeld…</option></select>
+
+  <label for="dest">Doelagenda <small>(naam zoals in "Kopiëren naar")</small></label>
+  <input type="text" id="dest" placeholder="naam van de agenda">
+  <select id="destPick" data-for="dest"><option value="">Kies uit zijbalk…</option></select>
+
+  <label for="exclude">Overslaan als titel begint met <small>(één per regel)</small></label>
+  <textarea id="exclude" rows="5"></textarea>
+
+  <label for="limit">Maximaal aantal kopieën per run <small>(0 = geen limiet)</small></label>
+  <input type="number" id="limit" min="0" step="1">
+
+  <label for="delay">Pauze tussen events (ms)</label>
+  <input type="number" id="delay" min="300" step="100">
+
+  <div class="check"><input type="checkbox" id="dryRun"><label for="dryRun">Proefdraai (niets kopiëren, alleen rapporteren)</label></div>
+  <div class="check"><input type="checkbox" id="skipRecurring"><label for="skipRecurring">Terugkerende afspraken (reeksen) overslaan</label></div>
+  <div class="check"><input type="checkbox" id="slow"><label for="slow">Langzaam (meekijken: rode rand vóór elke klik)</label></div>
+  <div class="check"><input type="checkbox" id="stripGuests"><label for="stripGuests">Gasten verwijderen uit de kopie</label></div>
+
+  <div class="buttons">
+    <button id="start">Start<br>(Esc to break)</button>
+    <button id="stop">Stop</button>
+    <button id="copyLog">Kopieer log</button>
+  </div>
+  <div id="status"></div>
+  <div id="log"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

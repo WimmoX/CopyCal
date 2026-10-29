@@ -1,18 +1,15 @@
 {
   "manifest_version": 3,
   "name": "CopyCal",
-  "version": "0.0.1",
-  "description": "Copy events from one Google Calendar to another, without attendees.",
-  "permissions": ["storage"],
+  "version": "0.12.1",
+  "description": "Kopieert events in de huidige Google Calendar-weergave naar een andere agenda, via de gewone Calendar-interface.",
+  "permissions": ["storage", "scripting"],
   "host_permissions": ["https://calendar.google.com/*"],
-  "background": {
-    "service_worker": "src/background.js"
-  },
   "content_scripts": [
-    {
-      "matches": ["https://calendar.google.com/*"],
-      "js": ["src/content.js"]
-    }
+    { "matches": ["https://calendar.google.com/*"], "js": ["content.js"], "run_at": "document_idle" }
   ],
-  "options_page": "src/options.html"
+  "action": {
+    "default_title": "CopyCal",
+    "default_popup": "popup.html"
+  }
 }

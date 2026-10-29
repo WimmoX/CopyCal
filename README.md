@@ -1,13 +1,38 @@
 # CopyCal
 
-Chrome extension that copies work events from one Google Calendar into another calendar, straight from the Google Calendar web UI. Attendees are never copied.
+Chrome extension that copies the work events in the current Google Calendar view into another (personal) calendar. It drives the normal Calendar UI like a macro (event → Options → Copy to → Save), so no OAuth app or Google Cloud project is needed. Works with the English and Dutch Calendar UI. Attendees are never copied; the Meet link is dropped.
 
-Status: project skeleton, nothing implemented yet.
+## Install
 
-## Development
+1. `chrome://extensions` → enable **Developer mode**.
+2. **Load unpacked** → select this folder.
+3. After an update: click reload on the extension card and reload the Calendar tab. The popup header shows the loaded version.
 
-1. Open `chrome://extensions`, enable Developer mode.
-2. "Load unpacked" and select this folder.
-3. Open Google Calendar and use the extension.
+## Use
 
-If Developer mode is blocked by your organization's Chrome policy, install it from the Chrome Web Store instead.
+1. Open Google Calendar, expand the sidebar and make sure the **destination calendar is checked (visible)**. Without it CopyCal can't see earlier copies and stops.
+2. Pick the view (e.g. a week) with the events to copy.
+3. Open the CopyCal popup:
+   - **Source**: calendar ID of the work calendar (usually your work e-mail), or pick it from the list of calendars in view.
+   - **Destination**: name as shown in "Copy to", or pick it from the sidebar list.
+   - **Skip if title starts with**: one prefix per line (e.g. `#`, `Pauze`, `Roostervrij`, `Werklocatie`).
+   - **Max copies per run**: `0` = no limit.
+4. Run with **Dry run** first: it opens every event and lists what would be copied (➜).
+5. Dry run off → Start. Don't touch the tab while it runs. **Esc**, the red badge bottom-left, or Stop pulls the emergency brake; it never stops halfway through a save.
+6. **Copy log** puts the log on the clipboard.
+
+Options: **Slow** puts a red outline on every element before clicking, to follow along. **Pause between events** is only the wait after each event; the clicks themselves have their own short waits.
+
+## How it works
+
+- **Which calendar**: every event chip has a `data-eventid` (base64 of `<eventId> <calendarId>`), so events from other calendars are skipped without opening them. Destination events are recognised by their name in the popup; their calendar ID is learned from the first hit.
+- **Duplicates**: an event counts as copied when the destination has an event with the same title and the same date/time line. Renamed or moved copies are not recognised.
+- **Recurring events** are copied as single events. Google's "Copy to" on a series instance opens the editor with the series start (sometimes 1 Jan 1970) and the recurrence, so CopyCal sets "Does not repeat" and types the instance's date and start time (taken from the event popup, which also covers moved instances).
+- **Checks**: before saving, the editor must show the event's day and start time; after saving, the copy must appear in the destination. Otherwise the run stops.
+- Follow-up dialogs ("Save without video conference?", "Don't send") are confirmed automatically.
+- Reschedules and cancellations are not synced; handle those by hand.
+
+## Known limits
+
+- Depends on Calendar's DOM and labels; a Google UI change can break it.
+- Google Tasks in the calendar are not copied.
