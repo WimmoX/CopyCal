@@ -597,6 +597,12 @@
   }
   const duration = t0 => { const s = Math.round((Date.now() - t0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
+  // Language-neutral attributes first; the text pattern is a fallback.
+  const hiddenEventButtons = () => [...new Set([
+    ...document.querySelectorAll('[data-opens-day-overview][data-stacked-layout-chip]'),
+    ...[...document.querySelectorAll('[role="button"], button')].filter(b => /^(\+\s*\d+|nog \d+|\d+ more)$/i.test(norm(b.innerText))),
+  ])].filter(visible);
+
   async function run(cfg) {
     const t0 = Date.now();
     running = true;
@@ -612,6 +618,16 @@
     } else if (!destBox.checked) {
       log(`⛔ Doelagenda "${cfg.dest}" is uitgevinkt. Vink hem aan in de zijbalk, anders worden kopieën dubbel gemaakt.`);
       showSummary('⛔ CopyCal niet gestart', [`Doelagenda "${cfg.dest}" is uitgevinkt.`, 'Vink hem aan in de zijbalk en start opnieuw.'], 8);
+      return;
+    }
+
+    // "+3 more" hides events (month view, crowded all-day row): they would be skipped, and hidden copies
+    // in the destination would get copied twice.
+    const more = hiddenEventButtons();
+    if (more.length) {
+      log(`⛔ ${more.length}× "${label(more[0])}" in beeld: er zijn verborgen afspraken. Kies de weekweergave (of een dag met minder hele-dag-items).`);
+      showSummary('⛔ CopyCal niet gestart', [`${more.length} dag(en) met verborgen afspraken ("${label(more[0])}").`,
+        'Kies de weekweergave en start opnieuw.'], 12);
       return;
     }
 
