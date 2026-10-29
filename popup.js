@@ -52,6 +52,8 @@ $('start').addEventListener('click', async () => {
   try {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
     await chrome.tabs.sendMessage(tab.id, { type: 'start', cfg });
+    // Out of the way while it runs; the summary card in Calendar reports the result.
+    window.close();
   } catch (e) {
     $('status').textContent = `Fout bij starten: ${e.message}`;
   }
