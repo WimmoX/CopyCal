@@ -15,11 +15,13 @@ Chrome extension that copies the work events in the current Google Calendar view
 3. Open the CopyCal popup:
    - **Source**: calendar ID of the work calendar (usually your work e-mail), or pick it from the list of calendars in view.
    - **Destination**: name as shown in "Copy to", or pick it from the sidebar list.
-   - **Skip if title starts with**: one prefix per line (e.g. `#`, `Pauze`, `Roostervrij`, `Werklocatie`).
+   - **Skip if title starts with**: one prefix per line (e.g. `#`, `Pauze`, `Roostervrij`).
+   - **Also copy**: tasks, out of office, focus time and working locations (each switchable, see below).
    - **Max copies per run**: `0` = no limit.
 4. Run with **Dry run** first: it opens every event and lists what would be copied (➜).
 5. Dry run off → Start. Don't touch the tab while it runs. **Esc**, the red badge bottom-left, or Stop pulls the emergency brake; it never stops halfway through a save.
-6. **Copy log** puts the log on the clipboard.
+6. When the run ends, a summary card shows in Calendar and closes itself after a countdown. **Copy log** puts the full log on the clipboard.
+7. Keep the Calendar window visible: if it is minimised or its tab is in the background, CopyCal pauses until it's visible again.
 
 Options: **Slow** puts a red outline on every element before clicking, to follow along. **Pause between events** is only the wait after each event; the clicks themselves have their own short waits.
 
@@ -29,10 +31,12 @@ Options: **Slow** puts a red outline on every element before clicking, to follow
 - **Duplicates**: an event counts as copied when the destination has an event with the same title and the same date/time line. Renamed or moved copies are not recognised.
 - **Recurring events** are copied as single events. Google's "Copy to" on a series instance opens the editor with the series start (sometimes 1 Jan 1970) and the recurrence, so CopyCal sets "Does not repeat" and types the instance's date and start time (taken from the event popup, which also covers moved instances).
 - **Checks**: before saving, the editor must show the event's day and start time; after saving, the copy must appear in the destination. Otherwise the run stops.
+- **Tasks, out of office, focus time, working locations** have no "Copy to". CopyCal recreates them as a plain event via Create → Event → More options, with the destination calendar, title, date/time (or all day) and description. The title gets a prefix (`Taak: `, `Afwezig: `, `Focus: `, `Locatie: `), which is also what the duplicate check compares on. Items marked free (and working locations) are saved as "Free". Recognised by id (`ttb_`/`tasks_` tasks, `_WL_` working locations) or the chip label.
 - Follow-up dialogs ("Save without video conference?", "Don't send") are confirmed automatically.
 - Reschedules and cancellations are not synced; handle those by hand.
 
 ## Known limits
 
 - Depends on Calendar's DOM and labels; a Google UI change can break it.
-- Google Tasks in the calendar are not copied.
+- Recreated items are plain events: no real out-of-office, focus time or working location in the destination.
+- The English editor field names (`Title`, `Start date`, …) are assumed, only the Dutch ones are verified.
