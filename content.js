@@ -535,17 +535,18 @@
     return null;
   }
 
-  // Summary card in the page when a run ends; closes itself after a countdown, or on click.
-  function showSummary(title, lines, seconds = 5) {
+  // Summary card in the page when a run ends: closes itself after a countdown (paused while the mouse is on it),
+  // or with OK; "CopyCal" opens the settings popup.
+  function showSummary(title, lines, seconds = 8) {
     document.getElementById('copycal-summary')?.remove();
     const el = (tag, css, text) => Object.assign(document.createElement(tag), { style: css, textContent: text ?? '' });
     const box = el('div', 'position:fixed;top:24px;left:50%;transform:translateX(-50%);z-index:2147483647;' +
       'background:#202124;color:#e8eaed;border:1px solid #5f6368;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.45);' +
-      'padding:16px 20px;font:14px/1.5 system-ui,sans-serif;min-width:300px;max-width:440px;cursor:pointer');
+      'padding:16px 20px;font:14px/1.5 system-ui,sans-serif;min-width:300px;max-width:440px');
     box.id = 'copycal-summary';
     const head = el('div', 'display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:8px');
     head.append(el('div', 'font-size:17px;font-weight:600', title));
-    // Countdown ring: the stroke runs out in `seconds`, with the remaining seconds in the middle.
+    // Countdown ring: the stroke runs out with the time left, the remaining seconds in the middle.
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('width', '36');
@@ -558,25 +559,41 @@
       c.style.cssText = extra;
       return c;
     };
-    const bar = ring('#8ab4f8', `stroke-dasharray:${C};stroke-dashoffset:0;transform:rotate(-90deg);transform-origin:center;` +
-      `transition:stroke-dashoffset ${seconds}s linear`);
+    const bar = ring('#8ab4f8', `stroke-dasharray:${C};transform:rotate(-90deg);transform-origin:center`);
     const num = document.createElementNS(ns, 'text');
     for (const [k, v] of Object.entries({ x: 18, y: 23, 'text-anchor': 'middle', fill: '#e8eaed', 'font-size': 14 })) num.setAttribute(k, v);
-    num.textContent = seconds;
     svg.append(ring('#5f6368'), bar, num);
     head.append(svg);
     box.append(head);
     for (const line of lines) box.append(el('div', '', line));
-    box.append(el('div', 'margin-top:10px;font-size:12px;color:#9aa0a6', 'Kijk in de log voor meer informatie · klik om te sluiten'));
+    box.append(el('div', 'margin-top:10px;font-size:12px;color:#9aa0a6', 'Kijk in de log voor meer informatie'));
+    const buttons = el('div', 'display:flex;justify-content:flex-end;gap:8px;margin-top:12px');
+    const button = (text, primary) => el('button', 'font:500 14px system-ui,sans-serif;padding:6px 16px;border-radius:16px;cursor:pointer;' +
+      (primary ? 'background:#8ab4f8;color:#202124;border:0' : 'background:none;color:#8ab4f8;border:1px solid #5f6368'), text);
+    const open = button('CopyCal', false);
+    const ok = button('OK', true);
+    buttons.append(open, ok);
+    box.append(buttons);
     document.body.appendChild(box);
-    requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.strokeDashoffset = C; }));
-    let left = seconds;
+
+    let left = seconds * 1000;
+    let paused = false;
+    const draw = () => {
+      bar.style.strokeDashoffset = C * (1 - left / (seconds * 1000));
+      num.textContent = Math.ceil(left / 1000);
+    };
+    draw();
     const tick = setInterval(() => {
-      num.textContent = --left;
+      if (paused) return;
+      left -= 100;
+      draw();
       if (left <= 0) close();
-    }, 1000);
+    }, 100);
     const close = () => { clearInterval(tick); box.remove(); };
-    box.addEventListener('click', close);
+    box.addEventListener('mouseenter', () => { paused = true; });
+    box.addEventListener('mouseleave', () => { paused = false; });
+    ok.addEventListener('click', close);
+    open.addEventListener('click', () => { chrome.runtime.sendMessage({ type: 'openPopup' }); close(); });
   }
   const duration = t0 => { const s = Math.round((Date.now() - t0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
@@ -715,7 +732,7 @@
       ...(uncopyable ? [`⏭️ Niet kopieerbaar: ${uncopyable}`] : []),
       ...(failed ? [`❌ Mislukt: ${failed}`] : []),
       `⏱️ Duur: ${duration(t0)}`,
-    ], halted || failed ? 10 : 5);
+    ], halted || failed ? 12 : 8);
   }
 
   // Calendar names from the sidebar checkboxes ("My calendars" / "Mijn agenda's" etc.).

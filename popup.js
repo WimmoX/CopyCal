@@ -29,7 +29,9 @@ function readSettings() {
 }
 
 async function calendarTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  // Opened as its own window from the summary card: the Calendar tab comes in the URL.
+  const tabId = Number(new URLSearchParams(location.search).get('tab'));
+  const [tab] = tabId ? [await chrome.tabs.get(tabId).catch(() => null)] : await chrome.tabs.query({ active: true, currentWindow: true });
   return tab?.url?.startsWith('https://calendar.google.com/') ? tab : null;
 }
 

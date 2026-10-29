@@ -1,15 +1,31 @@
 {
   "manifest_version": 3,
   "name": "CopyCal",
-  "version": "0.19.0",
+  "version": "0.20.1",
   "description": "Kopieert events in de huidige Google Calendar-weergave naar een andere agenda, via de gewone Calendar-interface.",
-  "permissions": ["storage", "scripting"],
-  "host_permissions": ["https://calendar.google.com/*"],
+  "permissions": [
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://calendar.google.com/*"
+  ],
   "content_scripts": [
-    { "matches": ["https://calendar.google.com/*"], "js": ["content.js"], "run_at": "document_idle" }
+    {
+      "matches": [
+        "https://calendar.google.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
   ],
   "action": {
     "default_title": "CopyCal",
     "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
   }
 }
