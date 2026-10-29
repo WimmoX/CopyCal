@@ -213,8 +213,9 @@
     return d;
   }
 
-  // ", Afwezig" / ", Out of office" after the times is not on the copy.
-  const keyOf = (title, when) => `${title}|${when.replace(/(⋅[^,]*),.*$/, '$1')}`.toLowerCase();
+  // Title + date + start time. Not the end: a task with only a start ("⋅09:00") gets an end on the copy,
+  // and ", Afwezig" / ", Out of office" after the times is not on the copy either.
+  const keyOf = (title, when) => `${title}|${when.replace(/(⋅[^,]*),.*$/, '$1').replace(/\s*–.*$/, '')}`.toLowerCase();
 
   function readBubble(d, cfg) {
     const lines = d.innerText.split('\n').map(norm).filter(Boolean);
