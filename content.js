@@ -32,6 +32,7 @@
     desc: ['Omschrijving', 'Description'],
     calendar: ['Agenda', 'Calendar'],
     showAs: ['Tonen als', 'Show as'],
+    location: ['Locatie toevoegen', 'Locatie', 'Add location', 'Location'],
   };
   const field = (names, sel = 'input') =>
     [...document.querySelectorAll(names.map(n => `${sel}[aria-label="${n}"]`).join(', '))].find(visible);
@@ -55,13 +56,21 @@
   badge.id = 'copycal-badge';
   badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483647;pointer-events:none;' +
     'font:11px system-ui,sans-serif;padding:2px 6px;border-radius:8px;background:#444;color:#fff;opacity:.55';
+  // While running it shows progress ("3/12 · Teamoverleg") and works as the emergency brake.
   const setBadge = state => {
-    badge.textContent = state ? `⏹ Stop CopyCal (${state})` : `CopyCal ${VERSION}`;
+    badge.textContent = state ? `⏹ CopyCal · ${state}` : `CopyCal ${VERSION}`;
+    badge.title = state ? 'Klik of druk op Esc om te stoppen' : '';
     badge.style.pointerEvents = state ? 'auto' : 'none';
     badge.style.cursor = state ? 'pointer' : '';
-    badge.style.background = state ? '#c62828' : '#444';
-    badge.style.opacity = state ? '1' : '.55';
-    badge.style.fontSize = state ? '14px' : '11px';
+    badge.style.background = state ? '#202124' : '#444';
+    badge.style.border = state ? '1px solid #f28b82' : '0';
+    badge.style.opacity = state ? '.95' : '.55';
+    badge.style.fontSize = state ? '13px' : '11px';
+    badge.style.padding = state ? '4px 10px' : '2px 6px';
+    badge.style.maxWidth = '420px';
+    badge.style.overflow = 'hidden';
+    badge.style.textOverflow = 'ellipsis';
+    badge.style.whiteSpace = 'nowrap';
   };
   setBadge('');
   document.body.appendChild(badge);
@@ -84,10 +93,17 @@
     if (!stopRequested) log('▶️ Weer zichtbaar, verder');
   }
 
+  // Test mode (off by default): the page may start a run and the log is mirrored to the console,
+  // so a browser-automation session can test without the extension popup.
+  let testMode = false;
+  chrome.storage.sync.get({ testMode: false }).then(s => { testMode = s.testMode; });
+  chrome.storage.onChanged.addListener((ch, area) => { if (area === 'sync' && ch.testMode) testMode = ch.testMode.newValue; });
+
   function log(line) {
     logLines.push(line);
     logLines = logLines.slice(-300);
     chrome.storage.local.set({ log: logLines, running });
+    if (testMode) console.info(`[CopyCal] ${line}`);
   }
 
   async function waitFor(fn, timeout = 8000, interval = 150) {
@@ -294,6 +310,15 @@
   // A copy counts as done only when a chip with the same title shows up in the destination calendar.
   const findCopy = (title, destId) => [...document.querySelectorAll('[data-eventid]')]
     .find(el => visible(el) && calIdOf(el.getAttribute('data-eventid')) === destId && el.innerText.includes(title));
+  const allEventIds = () => new Set([...document.querySelectorAll('[data-eventid]')].map(el => el.getAttribute('data-eventid')));
+  // Right after saving, Google may show the new chip under a temporary id until the server answers,
+  // so a chip that wasn't there before the copy also counts.
+  async function verifyCopy(item, destId, before) {
+    const title = item.copyTitle || item.title;
+    const found = await waitFor(() => findCopy(title, destId) || [...document.querySelectorAll('[data-eventid]')]
+      .find(el => visible(el) && !before.has(el.getAttribute('data-eventid')) && el.innerText.includes(title)), 15000);
+    if (!found) throw new Fatal('Opgeslagen, maar de kopie staat na 15 s niet in beeld. Gestopt; kijk waar hij is beland.');
+  }
 
   // The editor must show the original's day number and start time; a copied series once landed in 1983.
   // The editor lies on top of the (still rendered) calendar grid, so never search the whole page:
@@ -343,8 +368,41 @@
     await sleep(500);
   }
 
+  // Sets the location field (rooms aren't copied by "Copy to", so their name goes in as plain text).
+  async function setLocation(loc) {
+    const el = field(FIELD.location);
+    if (!el) throw new Fatal('Locatieveld niet gevonden in de editor. Niet opgeslagen.');
+    if (norm(el.value) === norm(loc)) return;
+    log(`  ✎ locatie: "${el.value}" → "${loc}"`);
+    if (slow) await sleep(1000);
+    el.focus();
+    el.select();
+    document.execCommand(loc ? 'insertText' : 'delete', false, loc);
+    el.blur(); // no Enter: it could pick a suggestion or save
+    await sleep(500);
+  }
+
+  // Option A: open the copy, Edit, put the source's location in, Save.
+  async function updateLocation(item) {
+    const d = await openBubble(item.id);
+    if (!d) throw new Error('kopie opent niet');
+    const edit = findIn(d, /^(bewerken|afspraak bewerken|edit|edit event)$/i);
+    if (!edit) throw new Error('knop Bewerken niet gevonden');
+    await step(edit, 'bewerken');
+    if (!(await waitFor(() => field(FIELD.location), 6000))) throw new Fatal('Editor van de kopie opent niet.');
+    await setLocation(item.loc);
+    if (slow) await sleep(3000);
+    if (stopRequested) throw new Fatal('Gestopt vóór opslaan; de editor staat nog open, sluit hem zonder op te slaan.');
+    await step(findIn(document, RE.save), 'opslaan');
+    if (!(await confirmSave())) throw new Fatal('Na opslaan een onbekende melding, of de editor sluit niet. Gestopt.');
+    if (!(await waitFor(() => chipById(item.id) && chipInfo(item.id).loc === item.loc, 5000))) {
+      log('  ⚠️ opgeslagen, maar de nieuwe locatie staat (nog) niet op het blokje');
+    }
+  }
+
   // Tasks, out of office and focus time have no "Copy to": create a new event in the destination with the task's title, time and description.
   async function copyAsNew(item, cfg, destId) {
+    const before = allEventIds();
     const start = startFromWhen(item.when);
     if (!start) throw new Fatal('Datum van de taak onbekend. Niet gekopieerd.');
     await closeBubble();
@@ -422,9 +480,7 @@
     if (stopRequested) throw new Fatal('Gestopt vóór opslaan; de editor staat nog open, sluit hem zonder op te slaan.');
     await step(findIn(document, RE.save), 'opslaan');
     if (!(await confirmSave())) throw new Fatal('Na opslaan een onbekende melding, of de editor sluit niet. Gestopt.');
-    if (destId && !(await waitFor(() => findCopy(item.copyTitle || item.title, destId), 5000))) {
-      throw new Fatal('Opgeslagen, maar de kopie staat niet in beeld in de doelagenda. Gestopt; kijk waar hij is beland.');
-    }
+    if (destId) await verifyCopy(item, destId, before);
   }
 
   // "Copy to" on a series instance opens the editor at 1 Jan 1970 with the series' recurrence.
@@ -478,6 +534,7 @@
   }
 
   async function copyEvent(item, cfg, destId) {
+    const before = allEventIds();
     const d = await openBubble(item.id);
     if (!d) throw new Error('popup opent niet');
     const opt = findIn(d, RE.options);
@@ -496,6 +553,7 @@
     log(save ? '  editor geopend' : '  geen editor (direct gekopieerd?)');
     if (save) {
       if (cfg.stripGuests) await stripGuests();
+      if (item.loc && field(FIELD.location)) await setLocation(item.loc);
       if (item.recurring || !editorMatches(item.when).ok) await fixSeriesCopy(item);
       if (slow) await sleep(3000); // time to look at the editor before saving
       const check = editorMatches(item.when);
@@ -510,9 +568,7 @@
       }
     }
     await closeBubble();
-    if (destId && !(await waitFor(() => findCopy(item.copyTitle || item.title, destId), 5000))) {
-      throw new Fatal('Opgeslagen, maar de kopie staat niet in beeld in de doelagenda. Gestopt; kijk waar hij is beland.');
-    }
+    if (destId) await verifyCopy(item, destId, before);
   }
 
   // Types without "Copy to": icon in the dry run and the setting that switches copying them on.
@@ -598,6 +654,38 @@
   }
   const duration = t0 => { const s = Math.round((Date.now() - t0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
+  // What a chip in the grid says without opening it. Its innerText holds an accessible summary
+  // ("Van 08:30 tot 10:00, Teamoverleg, Jan Jansen, …, 9 november 2026") next to the visible title.
+  function chipInfo(id) {
+    const lines = (chipById(id)?.innerText || '').split('\n').map(norm).filter(Boolean);
+    const summary = lines.reduce((a, b) => (b.split(',').length > a.split(',').length ? b : a), '');
+    const parts = summary.split(',').map(norm).filter(Boolean);
+    let date = parts.find(p => /\b\d{4}\b/.test(p)) || '';
+    let time = summary.match(/\d{1,2}:\d{2}/)?.[0] || '';
+    // An all-day working location only shows its name; date (and time) come from the id.
+    if (id.startsWith('_WL_') && !date) {
+      const [start, end] = id.slice(4).split('__').map(Number);
+      const lang = document.documentElement.lang || navigator.language;
+      date = new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(start));
+      if (end - start < 864e5) time = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(new Date(start));
+      parts.push(...lines);
+    }
+    const title = lines.find(l => l !== summary && !/^[,\s]*$/.test(l) && !/^\d{1,2}:\d{2}/.test(l)) || '';
+    // Location: the "Locatie: …" part before the date ("Geen locatie" has no colon); skip "Agenda: <name>".
+    const di = parts.findIndex(p => /\b\d{4}\b/.test(p));
+    const k = parts.findIndex((p, j) => j >= 2 && j < di && /^[^:]{1,20}:\s/.test(p) && !/^(agenda|calendar):/i.test(p));
+    const loc = k < 0 ? '' : [parts[k].replace(/^[^:]{1,20}:\s*/, ''), ...parts.slice(k + 1, di)].join(', ');
+    return { id, parts, date, time, title, loc, slot: `${date}|${time}` };
+  }
+  const sigOf = (c, title) => `${c.slot}|${title}`.toLowerCase();
+  // A copy is a plain event: its title is the second summary part ("Van …, <title>, …" / "Hele dag, <title>, …").
+  const destSigOf = c => sigOf(c, Object.values(KINDS).reduce((t, k) =>
+    t.toLowerCase().startsWith(k.prefix.toLowerCase()) ? t.slice(k.prefix.length) : t, c.parts[1] || ''));
+  // A source chip matches when one of its summary parts (with or without a "taak:"-style label) is the copy's title.
+  // Returns the matching copy's chip id.
+  const chipCopied = (c, destSigs) =>
+    c.parts.flatMap(p => [p, p.replace(/^[^:]{1,30}:\s*/, '')]).map(p => destSigs.get(sigOf(c, p))).find(Boolean);
+
   // Language-neutral attributes first; the text pattern is a fallback.
   const hiddenEventButtons = () => [...new Set([
     ...document.querySelectorAll('[data-opens-day-overview][data-stacked-layout-chip]'),
@@ -635,25 +723,65 @@
     const ids = visibleEventIds();
     log(`${ids.length} events in beeld, scannen…`);
     // Source is matched on calendar id (decoded from data-eventid). The destination is matched on its
-    // name in the popup (that name is also what "Copy to" shows); its id is learned from the first hit.
+    // name ("Agenda: <name>" in a chip summary, or a line in the popup); its id is learned from the first hit.
     const srcId = cfg.source.toLowerCase();
-    let destId = null;
+    const destName = norm(cfg.dest).toLowerCase();
+    // All-day tasks ("tasks_<id>") carry no calendar; tasks shown are always your own.
+    const calOf = id => (id.startsWith('tasks_') ? srcId : calIdOf(id));
+    const chips = new Map(ids.map(id => [id, chipInfo(id)]));
+    const destChip = [...chips.values()].find(c =>
+      c.parts.some(p => p.toLowerCase() === destName || p.toLowerCase().endsWith(`: ${destName}`)));
+    let destId = destChip ? calOf(destChip.id) : null;
+    // Unless the diagnostic log is on, chips are checked before opening: copies in the destination and
+    // excluded titles need no popup. Destination chips are only opened for slots a source still needs.
+    const quick = !cfg.verbose && !!destId;
+    const destSigs = new Map(quick ? ids.filter(id => calOf(id) === destId).map(id => [destSigOf(chips.get(id)), id]) : []);
+    const updates = [];
+    const prefixes = (cfg.exclude || '').split(/[\n,]/).map(s => norm(s).toLowerCase()).filter(Boolean);
+    const destLater = [];
     let skippedUnopened = 0;
+    let preCopied = 0;
     const items = [];
-    for (const id of ids) {
+    for (const [n, id] of ids.entries()) {
       if (stopRequested) break;
-      // All-day tasks ("tasks_<id>") carry no calendar; tasks shown are always your own.
-      const calId = id.startsWith('tasks_') ? srcId : calIdOf(id);
+      setBadge(`scannen ${n + 1}/${ids.length}`);
+      const calId = calOf(id);
       const skip = !calId || (calId !== srcId && destId && calId !== destId);
       if (skip) skippedUnopened++;
       if (skip && !cfg.verbose) continue;
+      const c = chips.get(id);
+      if (quick && calId === destId) { destLater.push(id); continue; }
+      if (quick && calId === srcId && c.title && prefixes.some(p => c.title.toLowerCase().startsWith(p))) {
+        items.push({ id, calId, cal: 'excluded', title: c.title, when: c.slot.replace('|', ' '), pre: true });
+        continue;
+      }
+      const copyId = quick && calId === srcId && chipCopied(c, destSigs);
+      if (copyId) {
+        preCopied++;
+        // Option A: the location is on the chip, so a changed (or room-only) location is synced to the copy.
+        const old = chips.get(copyId).loc;
+        if (c.loc !== old && !kindOf({ id, chip: c.parts.join(', ') })) {
+          updates.push({ id: copyId, cal: 'update', title: c.title, when: c.slot.replace('|', ' '), loc: c.loc, oldLoc: old });
+        }
+        continue;
+      }
       const chip = norm(chipById(id)?.innerText).slice(0, 60);
       const d = await openBubble(id);
       if (!d) { log(`⚠️ event kon niet geopend worden, overgeslagen${cfg.verbose ? `: "${chip}" · ${rawIdOf(id)}` : ''}`); continue; }
       const { isDest, ...info } = readBubble(d, cfg);
       const cal = calId === srcId ? 'source' : isDest ? 'dest' : 'other';
       if (cal === 'dest') destId = calId;
-      items.push({ id, calId, cal, chip, skipped: skip, ...info });
+      items.push({ id, calId, cal, chip, skipped: skip, loc: c.loc, ...info });
+      await closeBubble();
+    }
+    // Exact check for what's left: open the destination chips in the same date/time slots.
+    const slots = new Set(items.filter(i => i.cal === 'source').map(i => chips.get(i.id).slot));
+    for (const id of destLater.filter(id => slots.has(chips.get(id).slot))) {
+      if (stopRequested) break;
+      const d = await openBubble(id);
+      if (!d) continue;
+      const { isDest, ...info } = readBubble(d, cfg);
+      items.push({ id, calId: destId, cal: 'dest', chip: '', ...info });
       await closeBubble();
     }
     if (stopRequested) {
@@ -661,10 +789,10 @@
       showSummary('⏹️ CopyCal gestopt', [`Tijdens het scannen (${items.length}/${ids.length}), niets gekopieerd.`]);
       return;
     }
-    log(`${skippedUnopened} overgeslagen zonder openen (andere agenda's, taken, werklocaties) · doel-ID: ${destId || 'nog niet gezien'}`);
-    if (!items.some(i => i.cal === 'source')) log(`⚠️ Geen events van bron "${cfg.source}" in beeld. Is de bronagenda uitgevinkt, of klopt het agenda-ID niet?`);
+    log(`${skippedUnopened} overgeslagen zonder openen (andere agenda's) · doel-ID: ${destId || 'nog niet gezien'}`);
+    if (quick) log(`Zonder openen: ${preCopied} al gekopieerd · ${items.filter(i => i.pre).length} uitgesloten · ${destLater.length} in doel`);
+    if (!preCopied && !items.some(i => i.cal === 'source' || i.cal === 'excluded')) log(`⚠️ Geen events van bron "${cfg.source}" in beeld. Is de bronagenda uitgevinkt, of klopt het agenda-ID niet?`);
 
-    const prefixes = (cfg.exclude || '').split(/[\n,]/).map(s => norm(s).toLowerCase()).filter(Boolean);
     for (const i of items) {
       if (i.cal === 'source' && prefixes.some(p => i.title.toLowerCase().startsWith(p))) i.cal = 'excluded';
       // Tasks, out of office and focus time have no "Copy to"; they are recreated as a new event.
@@ -681,8 +809,10 @@
     // Shared meetings show up once per visible calendar; copy each title+time only once.
     const seen = new Set(destKeys);
     let todo = sources.filter(i => !seen.has(i.key) && seen.add(i.key));
+    const alreadyCopied = sources.length - todo.length + preCopied;
+    todo.push(...updates);
     const count = cal => items.filter(i => i.cal === cal).length;
-    log(`Bron: ${sources.length} · al gekopieerd/dubbel: ${sources.length - todo.length} · doel: ${destKeys.size} · uitgesloten: ${count('excluded')} · nieuw aan te maken: ${sources.filter(i => i.kind).length} · niet aangevinkte typen: ${Object.keys(KINDS).map(count).reduce((a, b) => a + b)} · reeksen overgeslagen: ${count('source ↻')} · overig: ${count('other')}`);
+    log(`Bron: ${sources.length + preCopied} · al gekopieerd/dubbel: ${alreadyCopied} · doel: ${quick ? destLater.length : destKeys.size} · uitgesloten: ${count('excluded')} · nieuw aan te maken: ${sources.filter(i => i.kind).length} · niet aangevinkte typen: ${Object.keys(KINDS).map(count).reduce((a, b) => a + b)} · reeksen overgeslagen: ${count('source ↻')} · overig: ${count('other')}${updates.length ? ` · locatie bijwerken: ${updates.length}` : ''}`);
     if (cfg.limit > 0 && todo.length > cfg.limit) {
       todo = todo.slice(0, cfg.limit);
       log(`Limiet: eerste ${cfg.limit} worden gekopieerd.`);
@@ -702,10 +832,12 @@
           log(`      knoppen: ${i.buttons.join(', ')}`);
         }
       }
-      log(`🔍 Zou ${todo.length} event(s) kopiëren (➜). Zet proefdraai uit om echt te kopiëren.`);
+      for (const u of todo.filter(i => i.cal === 'update')) log(`  [📍 locatie] ➜ ${u.title} · ${u.when}: "${u.oldLoc || '-'}" → "${u.loc || '-'}"`);
+      log(`🔍 Zou ${todo.length} event(s) kopiëren of bijwerken (➜). Zet proefdraai uit om het echt te doen.`);
       showSummary('🔍 Proefdraai klaar', [
         `➜ Te kopiëren: ${todo.length}${todo.some(i => i.kind) ? ` (waarvan ${todo.filter(i => i.kind).length} als nieuwe afspraak)` : ''}`,
-        `⏭️ Al gekopieerd: ${sources.length - todo.length}`,
+        `⏭️ Al gekopieerd: ${alreadyCopied}`,
+        ...(updates.length ? [`📍 Locatie bij te werken: ${todo.filter(i => i.cal === 'update').length}`] : []),
         `🚫 Uitgesloten: ${count('excluded')}`,
         `⏱️ Duur: ${duration(t0)}`,
       ]);
@@ -713,13 +845,21 @@
     }
 
     let done = 0;
+    let updated = 0;
     let failed = 0;
     let uncopyable = 0;
     let halted = false;
-    for (const item of todo) {
+    for (const [n, item] of todo.entries()) {
       if (stopRequested) { log('⏹️ Gestopt'); halted = true; break; }
+      setBadge(`${n + 1}/${todo.length} · ${item.copyTitle || item.title}`);
       const first = item === todo[0];
       try {
+        if (item.cal === 'update') {
+          await updateLocation(item);
+          updated++;
+          log(`📍 ${item.title} · ${item.when}: locatie "${item.loc || '-'}"`);
+          continue;
+        }
         await (item.kind ? copyAsNew : copyEvent)(item, cfg, destId);
         destKeys.add(item.key);
         done++;
@@ -739,12 +879,13 @@
       }
       await sleep(cfg.delay);
     }
-    log(`Klaar: ${done}/${todo.length} gekopieerd.`);
+    log(`Klaar: ${done} gekopieerd${updated ? `, ${updated} locatie(s) bijgewerkt` : ''} (${todo.length} te doen).`);
     const title = stopRequested ? '⏹️ CopyCal gestopt' : halted ? '❌ CopyCal gestopt na een fout'
       : failed ? '⚠️ CopyCal klaar, met fouten' : '✅ CopyCal voltooid!!';
     showSummary(title, [
-      `✅ Gekopieerd: ${done}/${todo.length}${todo.some(i => i.kind) ? ` (waarvan ${todo.filter(i => i.kind).length} als nieuwe afspraak)` : ''}`,
-      `⏭️ Al gekopieerd: ${sources.length - todo.length}`,
+      ...(updated ? [`📍 Locatie bijgewerkt: ${updated}`] : []),
+      `✅ Gekopieerd: ${done}/${todo.length - todo.filter(i => i.cal === 'update').length}${todo.some(i => i.kind) ? ` (waarvan ${todo.filter(i => i.kind).length} als nieuwe afspraak)` : ''}`,
+      `⏭️ Al gekopieerd: ${alreadyCopied}`,
       `🚫 Uitgesloten: ${count('excluded')}`,
       ...(uncopyable ? [`⏭️ Niet kopieerbaar: ${uncopyable}`] : []),
       ...(failed ? [`❌ Mislukt: ${failed}`] : []),
@@ -770,14 +911,31 @@
       const calIds = [...new Set(visibleEventIds().map(calIdOf).filter(Boolean))];
       return void sendResponse({ names: listCalendars(), calIds });
     }
-    if (msg.type === 'start' && !running) {
-      setBadge('bezig…');
-      run(msg.cfg)
-        .catch(e => log(`❌ ${e.message}`))
-        .finally(() => { running = false; setBadge(''); log('■'); });
-    } else if (msg.type === 'stop') {
-      emergencyStop();
-    }
+    if (msg.type === 'start') startRun(msg.cfg);
+    else if (msg.type === 'stop') emergencyStop();
     sendResponse({ ok: true });
+  });
+
+  function startRun(cfg) {
+    if (running) return;
+    setBadge('starten…');
+    run(cfg)
+      .catch(e => log(`❌ ${e.message}`))
+      .finally(() => { running = false; setBadge(''); log('■'); });
+  }
+
+  // Test mode: window.postMessage({ copycal: 'start', dryRun, limit, slow }) runs with the saved settings;
+  // only those three can be overridden. { copycal: 'stop' } pulls the brake.
+  window.addEventListener('message', async e => {
+    if (e.source !== window || !testMode || !e.data?.copycal) return;
+    if (e.data.copycal === 'stop') return emergencyStop();
+    if (e.data.copycal !== 'start') return;
+    // Same defaults as the popup, for settings that were never saved.
+    const cfg = { exclude: '', limit: 1, delay: 1000, dryRun: true, skipRecurring: false, slow: false, stripGuests: true,
+      copyTasks: true, copyOoo: true, copyFocus: true, copyWorkloc: true, ...await chrome.storage.sync.get(null) };
+    for (const k of ['dryRun', 'limit', 'slow']) if (k in e.data) cfg[k] = e.data[k];
+    cfg.verbose = false;
+    console.info(`[CopyCal] testmodus: start (proefdraai=${cfg.dryRun}, limiet=${cfg.limit})`);
+    startRun(cfg);
   });
 })();

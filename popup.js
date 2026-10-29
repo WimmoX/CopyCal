@@ -1,12 +1,12 @@
 const DEFAULTS = {
-  source: '', dest: '', exclude: '', limit: 1, delay: 1000, dryRun: true, skipRecurring: false, slow: false, stripGuests: true, verbose: false, copyTasks: true, copyOoo: true, copyFocus: true, copyWorkloc: true,
+  source: '', dest: '', exclude: '', limit: 1, delay: 1000, dryRun: true, skipRecurring: false, slow: false, stripGuests: true, verbose: false, copyTasks: true, copyOoo: true, copyFocus: true, copyWorkloc: true, testMode: false,
 };
 const $ = id => document.getElementById(id);
 
 async function loadSettings() {
   const s = await chrome.storage.sync.get(DEFAULTS);
   for (const k of ['source', 'dest', 'exclude', 'limit', 'delay']) $(k).value = s[k];
-  for (const k of ['dryRun', 'skipRecurring', 'slow', 'stripGuests', 'verbose', 'copyTasks', 'copyOoo', 'copyFocus', 'copyWorkloc']) $(k).checked = s[k];
+  for (const k of ['dryRun', 'skipRecurring', 'slow', 'stripGuests', 'verbose', 'copyTasks', 'copyOoo', 'copyFocus', 'copyWorkloc', 'testMode']) $(k).checked = s[k];
 }
 
 function readSettings() {
@@ -25,6 +25,7 @@ function readSettings() {
     copyOoo: $('copyOoo').checked,
     copyFocus: $('copyFocus').checked,
     copyWorkloc: $('copyWorkloc').checked,
+    testMode: $('testMode').checked,
   };
 }
 
