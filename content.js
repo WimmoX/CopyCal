@@ -274,6 +274,20 @@
     }
   }
 
+  // Removes every notification row in the editor ("Melding verwijderen"; the close icon as language-independent fallback).
+  async function stripReminders() {
+    const list = () => document.querySelector('ul[aria-label="Meldingen"], ul[aria-label="Notifications"]');
+    let n = 0;
+    for (; n < 20; n++) {
+      const btn = [...(list()?.querySelectorAll('li button') || [])].filter(visible)
+        .find(b => /^(melding verwijderen|remove notification)$/i.test(b.getAttribute('aria-label') || '') || norm(b.innerText) === 'close');
+      if (!btn) break;
+      realClick(btn);
+      await sleep(250);
+    }
+    if (n) log(`  🔕 ${n} herinnering${n > 1 ? 'en' : ''} verwijderd`);
+  }
+
   // Handles follow-up questions after Save ("Send invitations?", "Save without video conference?")
   // until the editor is closed. A question without a recognised button runs into the timeout.
   async function confirmSave(timeout = 10000) {
@@ -474,6 +488,7 @@
       }
     }
 
+    if (cfg.stripReminders) await stripReminders();
     if (slow) await sleep(3000);
     const check = editorMatches(item.when);
     if (!check.ok || field(FIELD.title)?.value !== item.copyTitle) {
@@ -555,6 +570,7 @@
     log(save ? '  editor geopend' : '  geen editor (direct gekopieerd?)');
     if (save) {
       if (cfg.stripGuests) await stripGuests();
+      if (cfg.stripReminders) await stripReminders();
       if (item.loc && field(FIELD.location)) await setLocation(item.loc);
       if (item.recurring || !editorMatches(item.when).ok) await fixSeriesCopy(item);
       if (slow) await sleep(3000); // time to look at the editor before saving
@@ -933,7 +949,7 @@
     if (e.data.copycal === 'stop') return emergencyStop();
     if (e.data.copycal !== 'start') return;
     // Same defaults as the popup, for settings that were never saved.
-    const cfg = { exclude: '', limit: 1, delay: 1000, dryRun: true, skipRecurring: false, slow: false, stripGuests: true,
+    const cfg = { exclude: '', limit: 1, delay: 1000, dryRun: true, skipRecurring: false, slow: false, stripGuests: true, stripReminders: true,
       copyTasks: true, copyOoo: true, copyFocus: true, copyWorkloc: true, ...await chrome.storage.sync.get(null) };
     for (const k of ['dryRun', 'limit', 'slow']) if (k in e.data) cfg[k] = e.data[k];
     cfg.verbose = false;
