@@ -11,6 +11,8 @@
     save: /^(save|opslaan)$/i,
     dontSend: /^(don't send|do not send|niet verzenden|niet versturen)$/i,
     close: /^(close|sluiten)$/i,
+    next: /^(volgende|next) (dag|week|periode|day|week|period)$/i,
+    prev: /^(vorige|previous) (dag|week|periode|day|week|period)$/i,
     remove: /^(remove|verwijder|verwijderen)\b/i,
     // Recurrence line in the event popup, e.g. "Weekly on Monday" / "Wekelijks op maandag".
     recurring: /^(daily|weekly|monthly|annually|yearly|every|dagelijks|wekelijks|maandelijks|jaarlijks|elke|iedere|om de)\b/i,
@@ -713,6 +715,34 @@
     ...[...document.querySelectorAll('[role="button"], button')].filter(b => /^(\+\s*\d+|nog \d+|\d+ more)$/i.test(norm(b.innerText))),
   ])].filter(visible);
 
+  // Current view from the view container's key, language-independent:
+  // DAY, WEEK, CUSTOM_DAYS (e.g. 5 days) work; MONTH, YEAR, CUSTOM_WEEKS and AGENDA (schedule) don't.
+  const VIEWS_OK = ['DAY', 'WEEK', 'CUSTOM_DAYS'];
+  const currentView = () => {
+    const keys = [...document.querySelectorAll('[data-viewkey]')].filter(e => /^[A-Z_]+$/.test(e.getAttribute('data-viewkey')));
+    return (keys.find(visible) || keys[0])?.getAttribute('data-viewkey') || null;
+  };
+  const periodName = () => document.title.split(' - ').pop();
+
+  // Calendar's own previous/next arrow ("Volgende week / dag / periode"), then wait until the chips settle.
+  async function shiftPeriod(dir) {
+    const re = dir > 0 ? RE.next : RE.prev;
+    const btn = [...document.querySelectorAll('button, [role="button"]')].find(b => visible(b) && re.test(b.getAttribute('aria-label') || ''));
+    if (!btn) throw new Fatal(`Knop "${dir > 0 ? 'Volgende' : 'Vorige'} periode" niet gevonden.`);
+    await whileHidden();
+    const from = location.pathname;
+    realClick(btn);
+    if (!(await waitFor(() => location.pathname !== from, 5000))) throw new Fatal('Andere periode opent niet.');
+    let last = '';
+    let since = Date.now();
+    await waitFor(() => {
+      const now = visibleEventIds().join();
+      if (now !== last) { last = now; since = Date.now(); }
+      return Date.now() - since > 1000;
+    }, 8000);
+  }
+
+  // One run: the current period plus `ahead` periods forward, then back to where it started.
   async function run(cfg) {
     const t0 = Date.now();
     running = true;
@@ -722,10 +752,19 @@
     log(`▶️ CopyCal ${VERSION} start ${cfg.dryRun ? '(proefdraai)' : ''} → doel: "${cfg.dest}"`);
     const on = k => (cfg[k] ? 'aan' : 'uit');
     const excl = (cfg.exclude || '').split(/[\n,]/).map(norm).filter(Boolean);
-    log(`⚙️ bron: ${cfg.source || '?'} · limiet: ${cfg.limit || 'geen'} · pauze: ${cfg.delay} ms · ` +
+    const periods = 1 + Math.max(0, Math.floor(cfg.ahead) || 0);
+    log(`⚙️ bron: ${cfg.source || '?'} · limiet: ${cfg.limit || 'geen'} · periodes vooruit: ${periods - 1} · pauze: ${cfg.delay} ms · ` +
       `reeksen overslaan: ${on('skipRecurring')} · gasten weg: ${on('stripGuests')} · herinneringen weg: ${on('stripReminders')} · ` +
       `ook: ${Object.values(KINDS).filter(k => cfg[k.opt]).map(k => k.icon).join('') || 'geen'} · ` +
       `uitsluiten: ${excl.length ? excl.join(', ') : 'niets'}${cfg.slow ? ' · langzaam' : ''}${cfg.verbose ? ' · uitgebreid log' : ''}`);
+
+    const view = currentView();
+    if (!VIEWS_OK.includes(view)) {
+      log(`⛔ Weergave ${view || 'onbekend'} wordt niet ondersteund. Kies dag, week of een aantal dagen (bijv. 5 dagen).`);
+      showSummary('⛔ CopyCal niet gestart', [`Deze weergave (${periodName()}) wordt niet ondersteund.`,
+        'Kies dag-, week- of 5-dagenweergave en start opnieuw.'], 8);
+      return;
+    }
 
     // A hidden destination hides earlier copies: no duplicate check and no verification after saving.
     const destBox = calendarBoxes().find(b => b.name === norm(cfg.dest));
@@ -737,14 +776,71 @@
       return;
     }
 
-    // "+3 more" hides events (month view, crowded all-day row): they would be skipped, and hidden copies
+    const total = { done: 0, updated: 0, toDo: 0, updates: 0, newOnes: 0, alreadyCopied: 0, excluded: 0, uncopyable: 0, failed: 0 };
+    const hidden = [];
+    let error = false;
+    let moved = 0;
+    let ran = 0;
+    try {
+      for (let p = 0; p < periods; p++) {
+        if (cfg.limit > 0 && total.toDo >= cfg.limit) { log(`Limiet van ${cfg.limit} bereikt, verdere periodes overgeslagen.`); break; }
+        if (p) { await shiftPeriod(1); moved++; }
+        if (stopRequested) break;
+        if (periods > 1) log(`📅 Periode ${p + 1}/${periods}: ${periodName()}`);
+        const r = await runPeriod({ ...cfg, limit: cfg.limit > 0 ? cfg.limit - total.toDo : 0 }, `${p + 1}/${periods}`);
+        ran++;
+        for (const k in total) total[k] += r[k] || 0;
+        if (r.hidden) hidden.push(periodName());
+        if (r.error) { error = true; break; }
+        if (stopRequested) break;
+      }
+    } catch (e) {
+      log(`❌ ${e.message}`);
+      error = true;
+    }
+    // Back to the start period, unless an error may have left an editor open.
+    if (moved && !error) {
+      log('↩︎ terug naar de beginperiode');
+      try { for (; moved > 0; moved--) await shiftPeriod(-1); } catch (e) { log(`⚠️ ${e.message}`); }
+    }
+
+    const lines = [
+      ...(periods > 1 ? [`📅 Periodes: ${ran}/${periods}`] : []),
+      ...(hidden.length ? [`⛔ Overgeslagen (verborgen afspraken): ${hidden.join(', ')}`] : []),
+    ];
+    if (cfg.dryRun) {
+      showSummary(stopRequested ? '⏹️ CopyCal gestopt' : '🔍 Proefdraai klaar', [
+        `➜ Te kopiëren: ${total.toDo - total.updates}${total.newOnes ? ` (waarvan ${total.newOnes} als nieuwe afspraak)` : ''}`,
+        `⏭️ Al gekopieerd: ${total.alreadyCopied}`,
+        ...(total.updates ? [`📍 Locatie bij te werken: ${total.updates}`] : []),
+        `🚫 Uitgesloten: ${total.excluded}`,
+        ...lines,
+        `⏱️ Duur: ${duration(t0)}`,
+      ], hidden.length ? 12 : 8);
+      return;
+    }
+    const title = stopRequested ? '⏹️ CopyCal gestopt' : error ? '❌ CopyCal gestopt na een fout'
+      : total.failed || hidden.length ? '⚠️ CopyCal klaar, met fouten' : '✅ CopyCal voltooid!!';
+    showSummary(title, [
+      ...(total.updated ? [`📍 Locatie bijgewerkt: ${total.updated}`] : []),
+      `✅ Gekopieerd: ${total.done}/${total.toDo - total.updates}${total.newOnes ? ` (waarvan ${total.newOnes} als nieuwe afspraak)` : ''}`,
+      `⏭️ Al gekopieerd: ${total.alreadyCopied}`,
+      `🚫 Uitgesloten: ${total.excluded}`,
+      ...(total.uncopyable ? [`⏭️ Niet kopieerbaar: ${total.uncopyable}`] : []),
+      ...(total.failed ? [`❌ Mislukt: ${total.failed}`] : []),
+      ...lines,
+      `⏱️ Duur: ${duration(t0)}`,
+    ], error || total.failed || hidden.length ? 12 : 8);
+  }
+
+  // Scan and copy the period in view. Returns counts for the summary.
+  async function runPeriod(cfg, tag) {
+    // "+3 more" hides events (crowded all-day row): they would be skipped, and hidden copies
     // in the destination would get copied twice.
     const more = hiddenEventButtons();
     if (more.length) {
-      log(`⛔ ${more.length}× "${label(more[0])}" in beeld: er zijn verborgen afspraken. Kies de weekweergave (of een dag met minder hele-dag-items).`);
-      showSummary('⛔ CopyCal niet gestart', [`${more.length} dag(en) met verborgen afspraken ("${label(more[0])}").`,
-        'Kies de weekweergave en start opnieuw.'], 12);
-      return;
+      log(`⛔ ${more.length}× "${label(more[0])}" in beeld: er zijn verborgen afspraken, periode overgeslagen. Kies een weergave met minder dagen of minder hele-dag-items.`);
+      return { hidden: true };
     }
 
     // "tasks_rollover_view" is the "N pending tasks" summary chip, not a task of its own.
@@ -772,7 +868,7 @@
     const items = [];
     for (const [n, id] of ids.entries()) {
       if (stopRequested) break;
-      setBadge(`scannen ${n + 1}/${ids.length}`);
+      setBadge(`${tag === '1/1' ? '' : `${tag} · `}scannen ${n + 1}/${ids.length}`);
       const calId = calOf(id);
       const skip = !calId || (calId !== srcId && destId && calId !== destId);
       if (skip) skippedUnopened++;
@@ -813,9 +909,8 @@
       await closeBubble();
     }
     if (stopRequested) {
-      log(`⏹️ Gestopt tijdens scan (${items.length}/${ids.length} gescand), niets gekopieerd.`);
-      showSummary('⏹️ CopyCal gestopt', [`Tijdens het scannen (${items.length}/${ids.length}), niets gekopieerd.`]);
-      return;
+      log(`⏹️ Gestopt tijdens scan (${items.length}/${ids.length} gescand), hier niets gekopieerd.`);
+      return {};
     }
     log(`${skippedUnopened} overgeslagen zonder openen (andere agenda's) · doel-ID: ${destId || 'nog niet gezien'}`);
     if (quick) log(`Zonder openen: ${preCopied} al gekopieerd · ${items.filter(i => i.pre).length} uitgesloten · ${destLater.length} in doel`);
@@ -862,14 +957,8 @@
       }
       for (const u of todo.filter(i => i.cal === 'update')) log(`  [📍 locatie] ➜ ${u.title} · ${u.when}: "${u.oldLoc || '-'}" → "${u.loc || '-'}"`);
       log(`🔍 Zou ${todo.length} event(s) kopiëren of bijwerken (➜). Zet proefdraai uit om het echt te doen.`);
-      showSummary('🔍 Proefdraai klaar', [
-        `➜ Te kopiëren: ${todo.length}${todo.some(i => i.kind) ? ` (waarvan ${todo.filter(i => i.kind).length} als nieuwe afspraak)` : ''}`,
-        `⏭️ Al gekopieerd: ${alreadyCopied}`,
-        ...(updates.length ? [`📍 Locatie bij te werken: ${todo.filter(i => i.cal === 'update').length}`] : []),
-        `🚫 Uitgesloten: ${count('excluded')}`,
-        `⏱️ Duur: ${duration(t0)}`,
-      ]);
-      return;
+      return { toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, newOnes: todo.filter(i => i.kind).length, alreadyCopied,
+        excluded: count('excluded') };
     }
 
     let done = 0;
@@ -908,17 +997,8 @@
       await sleep(cfg.delay);
     }
     log(`Klaar: ${done} gekopieerd${updated ? `, ${updated} locatie(s) bijgewerkt` : ''} (${todo.length} te doen).`);
-    const title = stopRequested ? '⏹️ CopyCal gestopt' : halted ? '❌ CopyCal gestopt na een fout'
-      : failed ? '⚠️ CopyCal klaar, met fouten' : '✅ CopyCal voltooid!!';
-    showSummary(title, [
-      ...(updated ? [`📍 Locatie bijgewerkt: ${updated}`] : []),
-      `✅ Gekopieerd: ${done}/${todo.length - todo.filter(i => i.cal === 'update').length}${todo.some(i => i.kind) ? ` (waarvan ${todo.filter(i => i.kind).length} als nieuwe afspraak)` : ''}`,
-      `⏭️ Al gekopieerd: ${alreadyCopied}`,
-      `🚫 Uitgesloten: ${count('excluded')}`,
-      ...(uncopyable ? [`⏭️ Niet kopieerbaar: ${uncopyable}`] : []),
-      ...(failed ? [`❌ Mislukt: ${failed}`] : []),
-      `⏱️ Duur: ${duration(t0)}`,
-    ], halted || failed ? 12 : 8);
+    return { done, updated, toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, newOnes: todo.filter(i => i.kind).length,
+      alreadyCopied, excluded: count('excluded'), uncopyable, failed, error: halted && !stopRequested };
   }
 
   // Calendar names from the sidebar checkboxes ("My calendars" / "Mijn agenda's" etc.).
@@ -952,16 +1032,16 @@
       .finally(() => { running = false; setBadge(''); log('■'); });
   }
 
-  // Test mode: window.postMessage({ copycal: 'start', dryRun, limit, slow }) runs with the saved settings;
-  // only those three can be overridden. { copycal: 'stop' } pulls the brake.
+  // Test mode: window.postMessage({ copycal: 'start', dryRun, limit, slow, ahead }) runs with the saved settings;
+  // only those four can be overridden. { copycal: 'stop' } pulls the brake.
   window.addEventListener('message', async e => {
     if (e.source !== window || !testMode || !e.data?.copycal) return;
     if (e.data.copycal === 'stop') return emergencyStop();
     if (e.data.copycal !== 'start') return;
     // Same defaults as the popup, for settings that were never saved.
-    const cfg = { exclude: '', limit: 1, delay: 1000, dryRun: true, skipRecurring: false, slow: false, stripGuests: true, stripReminders: true,
+    const cfg = { exclude: '', limit: 1, delay: 1000, dryRun: true, skipRecurring: false, slow: false, stripGuests: true, stripReminders: true, ahead: 5,
       copyTasks: true, copyOoo: true, copyFocus: true, copyWorkloc: true, ...await chrome.storage.sync.get(null) };
-    for (const k of ['dryRun', 'limit', 'slow']) if (k in e.data) cfg[k] = e.data[k];
+    for (const k of ['dryRun', 'limit', 'slow', 'ahead']) if (k in e.data) cfg[k] = e.data[k];
     cfg.verbose = false;
     console.info(`[CopyCal] testmodus: start (proefdraai=${cfg.dryRun}, limiet=${cfg.limit})`);
     startRun(cfg);

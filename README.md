@@ -11,13 +11,14 @@ Chrome extension that copies the work events in the current Google Calendar view
 ## Use
 
 1. Open Google Calendar, expand the sidebar and make sure the **destination calendar is checked (visible)**. Without it CopyCal can't see earlier copies and stops.
-2. Pick the view (e.g. a week) with the events to copy.
+2. Pick a **day, week or custom-days view** (e.g. 5 days) with the events to copy. Month, year, multi-week and schedule views are refused.
 3. Open the CopyCal popup:
    - **Source**: calendar ID of the work calendar (usually your work e-mail), or pick it from the list of calendars in view.
    - **Destination**: name as shown in "Copy to", or pick it from the sidebar list.
    - **Skip if title starts with**: one prefix per line (e.g. `#`, `Pauze`, `Roostervrij`).
    - **Also copy**: tasks, out of office, focus time and working locations (each switchable, see below).
    - **Max copies per run**: `0` = no limit.
+   - **Periods ahead**: after the period in view, click Calendar's own *next* arrow this many times and run again for each period (default 5); at the end it returns to the start period. The max-copies limit counts over the whole run. A period with hidden events ("+N more") is skipped.
 4. Run with **Dry run** first: it opens every event and lists what would be copied (➜).
 5. Dry run off → Start. Don't touch the tab while it runs. **Esc**, the red badge bottom-left, or Stop pulls the emergency brake; it never stops halfway through a save.
 6. When the run ends, a summary card shows in Calendar and closes itself after a countdown. **Copy log** puts the full log on the clipboard.
