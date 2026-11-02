@@ -225,6 +225,8 @@
     if (!chip) return null;
     realClick(chip);
     const d = await waitFor(() => { const b = bubble(); return b && norm(b.innerText) ? b : null; }, 5000);
+    // The buttons render before the content; without the heading readBubble would take "Close" as the title.
+    if (d) await waitFor(() => d.querySelector('[role="heading"]'), 3000);
     if (d) await sleep(300);
     return d;
   }
@@ -386,7 +388,8 @@
   async function setLocation(loc) {
     const el = field(FIELD.location);
     if (!el) throw new Fatal('Locatieveld niet gevonden in de editor. Niet opgeslagen.');
-    if (norm(el.value) === norm(loc)) return;
+    // The chip only shows the place name; "Copy to" keeps the full address after it, so leave that alone.
+    if (norm(el.value) === norm(loc) || (loc && norm(el.value).startsWith(norm(loc)))) return;
     log(`  ✎ locatie: "${el.value}" → "${loc}"`);
     if (slow) await sleep(1000);
     el.focus();
@@ -418,7 +421,7 @@
   async function copyAsNew(item, cfg, destId) {
     const before = allEventIds();
     const start = startFromWhen(item.when);
-    if (!start) throw new Fatal('Datum van de taak onbekend. Niet gekopieerd.');
+    if (!start) throw new Error(`datum onbekend ("${item.when}"), overgeslagen`);
     await closeBubble();
     const create = [...document.querySelectorAll('button[aria-haspopup="menu"]')]
       .find(b => visible(b) && b.innerText.split('\n').some(l => RE.create.test(l.trim())));
@@ -717,6 +720,12 @@
     slow = !!cfg.slow;
     logLines = [];
     log(`▶️ CopyCal ${VERSION} start ${cfg.dryRun ? '(proefdraai)' : ''} → doel: "${cfg.dest}"`);
+    const on = k => (cfg[k] ? 'aan' : 'uit');
+    const excl = (cfg.exclude || '').split(/[\n,]/).map(norm).filter(Boolean);
+    log(`⚙️ bron: ${cfg.source || '?'} · limiet: ${cfg.limit || 'geen'} · pauze: ${cfg.delay} ms · ` +
+      `reeksen overslaan: ${on('skipRecurring')} · gasten weg: ${on('stripGuests')} · herinneringen weg: ${on('stripReminders')} · ` +
+      `ook: ${Object.values(KINDS).filter(k => cfg[k.opt]).map(k => k.icon).join('') || 'geen'} · ` +
+      `uitsluiten: ${excl.length ? excl.join(', ') : 'niets'}${cfg.slow ? ' · langzaam' : ''}${cfg.verbose ? ' · uitgebreid log' : ''}`);
 
     // A hidden destination hides earlier copies: no duplicate check and no verification after saving.
     const destBox = calendarBoxes().find(b => b.name === norm(cfg.dest));
@@ -738,7 +747,8 @@
       return;
     }
 
-    const ids = visibleEventIds();
+    // "tasks_rollover_view" is the "N pending tasks" summary chip, not a task of its own.
+    const ids = visibleEventIds().filter(id => !id.startsWith('tasks_rollover'));
     log(`${ids.length} events in beeld, scannen…`);
     // Source is matched on calendar id (decoded from data-eventid). The destination is matched on its
     // name ("Agenda: <name>" in a chip summary, or a line in the popup); its id is learned from the first hit.
