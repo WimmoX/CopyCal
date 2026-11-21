@@ -44,7 +44,12 @@
   <div class="check"><input type="checkbox" id="copyWorkloc"><label for="copyWorkloc">📍 Werklocaties</label></div>
   <div class="check"><input type="checkbox" id="slow"><label for="slow">Langzaam (meekijken: rode rand vóór elke klik)</label></div>
   <div class="check"><input type="checkbox" id="updateMoved"><label for="updateMoved">Gewijzigde afspraken bijwerken <small>(verplaatst, nieuwe titel of beschrijving)</small></label></div>
-  <div class="check"><input type="checkbox" id="checkDesc"><label for="checkDesc">Gewijzigde beschrijvingen zoeken <small>(opent elke al gekopieerde afspraak, trager)</small></label></div>
+  <label for="descMode">Gewijzigde beschrijvingen zoeken <small>(opent de originelen, trager)</small></label>
+  <select id="descMode">
+    <option value="weekly">Elke 7 dagen (per dag bijgehouden)</option>
+    <option value="always">Altijd (geforceerd)</option>
+    <option value="off">Uit</option>
+  </select>
   <div class="check"><input type="checkbox" id="testMode"><label for="testMode">Ontwikkelaarsoptie <small>(de pagina mag zelf een run starten; alleen aan tijdens testen)</small></label></div>
   <div class="check"><input type="checkbox" id="verbose"><label for="verbose">Uitgebreid log (diagnose: opent ook wat normaal overgeslagen wordt)</label></div>
 
