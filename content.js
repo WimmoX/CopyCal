@@ -54,15 +54,15 @@
   const label = el => norm(el.getAttribute('aria-label') || el.innerText);
   const visible = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
 
-  // Small version badge, so the loaded version is visible in app windows without a toolbar.
+  // Badge bottom-left, only while running: progress and the emergency brake. Hidden when idle.
   document.getElementById('copycal-badge')?.remove();
   const badge = document.createElement('div');
   badge.id = 'copycal-badge';
   badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483647;pointer-events:none;' +
     'font:11px system-ui,sans-serif;padding:2px 6px;border-radius:8px;background:#444;color:#fff;opacity:.55';
-  // While running it shows progress ("3/12 · Teamoverleg") and works as the emergency brake.
   const setBadge = state => {
-    badge.textContent = state ? `⏹ CopyCal · ${state}` : `CopyCal ${VERSION}`;
+    badge.style.display = state ? '' : 'none';
+    badge.textContent = state ? `⏹ CopyCal · ${state}` : '';
     badge.title = state ? 'Klik of druk op Esc om te stoppen' : '';
     badge.style.pointerEvents = state ? 'auto' : 'none';
     badge.style.cursor = state ? 'pointer' : '';
@@ -1105,9 +1105,10 @@
           const line = cp && readBubble(cp, cfg).desc.split('\n').find(l => MARKER_LINE.test(l));
           await closeBubble();
           if (!src || !cp) log(`⚠️ ${c.title}: beschrijving niet te vergelijken (popup opent niet)`);
-          else if (!line?.match(MARKER_LINE)[1]) noPrint++;
-          else if ('d' + line.match(MARKER_LINE)[1] !== fingerprintOf(srcDesc)) {
-            const it = { id, calId, cal: 'source', chip: c.parts.join(', '), loc: c.loc, ...info, descOnly: true,
+          else if (!line?.match(MARKER_LINE)[1] && !cfg.updateMoved) noPrint++;
+          // No fingerprint (copy from before 0.30) counts as changed, so old copies get replaced once.
+          else if (!line?.match(MARKER_LINE)[1] || 'd' + line.match(MARKER_LINE)[1] !== fingerprintOf(srcDesc)) {
+            const it = { id, calId, cal: 'source', chip: c.parts.join(', '), loc: c.loc, ...info, descOnly: true, noPrint: !line?.match(MARKER_LINE)[1],
               hits: [{ id: copyId, key: null, text: c.slot.replace('|', ' ') }] };
             if ((it.kind = kindOf(it))) it.copyTitle = copyTitleOf(it);
             descChanged.push(it);
@@ -1167,7 +1168,10 @@
     // Not updated automatically yet: reported, and no second copy is made.
     const changed = [...descChanged];
     if (descChanged.length || noPrint) {
-      for (const c of descChanged) log(`📝 ${c.copyTitle || c.title} · ${c.when}: beschrijving van het origineel is gewijzigd${cfg.updateMoved ? '' : ', pas de copy zelf aan'}.`);
+      for (const c of descChanged) {
+        log(c.noPrint ? `🏷️ ${c.copyTitle || c.title} · ${c.when}: copy zonder vingerafdruk, wordt vervangen.`
+          : `📝 ${c.copyTitle || c.title} · ${c.when}: beschrijving van het origineel is gewijzigd${cfg.updateMoved ? '' : ', pas de copy zelf aan'}.`);
+      }
       if (noPrint) log(`ℹ️ ${noPrint} copie(s) zonder vingerafdruk (gemaakt vóór 0.30), beschrijving niet vergeleken.`);
     }
     if (todo.length && destId && home.path) {

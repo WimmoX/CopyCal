@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CopyCal",
-  "version": "0.32.0",
+  "version": "0.32.1",
   "description": "Kopieert events in de huidige Google Calendar-weergave naar een andere agenda, via de gewone Calendar-interface.",
   "permissions": [
     "storage",
