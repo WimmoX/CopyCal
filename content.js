@@ -754,7 +754,7 @@
     const excl = (cfg.exclude || '').split(/[\n,]/).map(norm).filter(Boolean);
     const periods = 1 + Math.max(0, Math.floor(cfg.ahead) || 0);
     log(`⚙️ bron: ${cfg.source || '?'} · limiet: ${cfg.limit || 'geen'} · periodes vooruit: ${periods - 1} · pauze: ${cfg.delay} ms · ` +
-      `reeksen overslaan: ${on('skipRecurring')} · gasten weg: ${on('stripGuests')} · herinneringen weg: ${on('stripReminders')} · ` +
+      `gasten weg: ${on('stripGuests')} · herinneringen weg: ${on('stripReminders')} · ` +
       `ook: ${Object.values(KINDS).filter(k => cfg[k.opt]).map(k => k.icon).join('') || 'geen'} · ` +
       `uitsluiten: ${excl.length ? excl.join(', ') : 'niets'}${cfg.slow ? ' · langzaam' : ''}${cfg.verbose ? ' · uitgebreid log' : ''}`);
 
@@ -925,7 +925,6 @@
         i.copyTitle = copyTitleOf(i);
         i.key = keyOf(i.copyTitle, i.when); // the copy carries the prefix, so compare on that
       }
-      else if (i.cal === 'source' && i.recurring && cfg.skipRecurring) i.cal = 'source ↻';
     }
     const destKeys = new Set(items.filter(i => i.cal === 'dest').map(i => i.key));
     const sources = items.filter(i => i.cal === 'source');
@@ -935,7 +934,7 @@
     const alreadyCopied = sources.length - todo.length + preCopied;
     todo.push(...updates);
     const count = cal => items.filter(i => i.cal === cal).length;
-    log(`Bron: ${sources.length + preCopied} · al gekopieerd/dubbel: ${alreadyCopied} · doel: ${quick ? destLater.length : destKeys.size} · uitgesloten: ${count('excluded')} · nieuw aan te maken: ${sources.filter(i => i.kind).length} · niet aangevinkte typen: ${Object.keys(KINDS).map(count).reduce((a, b) => a + b)} · reeksen overgeslagen: ${count('source ↻')} · overig: ${count('other')}${updates.length ? ` · locatie bijwerken: ${updates.length}` : ''}`);
+    log(`Bron: ${sources.length + preCopied} · al gekopieerd/dubbel: ${alreadyCopied} · doel: ${quick ? destLater.length : destKeys.size} · uitgesloten: ${count('excluded')} · nieuw aan te maken: ${sources.filter(i => i.kind).length} · niet aangevinkte typen: ${Object.keys(KINDS).map(count).reduce((a, b) => a + b)} · overig: ${count('other')}${updates.length ? ` · locatie bijwerken: ${updates.length}` : ''}`);
     if (cfg.limit > 0 && todo.length > cfg.limit) {
       todo = todo.slice(0, cfg.limit);
       log(`Limiet: eerste ${cfg.limit} worden gekopieerd.`);
@@ -1039,7 +1038,7 @@
     if (e.data.copycal === 'stop') return emergencyStop();
     if (e.data.copycal !== 'start') return;
     // Same defaults as the popup, for settings that were never saved.
-    const cfg = { exclude: '', limit: 1, delay: 1000, dryRun: true, skipRecurring: false, slow: false, stripGuests: true, stripReminders: true, ahead: 5,
+    const cfg = { exclude: '', limit: 1, delay: 1000, dryRun: true, slow: false, stripGuests: true, stripReminders: true, ahead: 5,
       copyTasks: true, copyOoo: true, copyFocus: true, copyWorkloc: true, ...await chrome.storage.sync.get(null) };
     for (const k of ['dryRun', 'limit', 'slow', 'ahead']) if (k in e.data) cfg[k] = e.data[k];
     cfg.verbose = false;
