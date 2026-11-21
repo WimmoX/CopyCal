@@ -782,10 +782,10 @@
 
   // The period the current run works on; after saving a copy Calendar may show another one (e.g. "5 days from today").
   let home = null;
-  async function backToPeriod() {
+  async function backToPeriod(quiet = false) {
     if (!home || document.title === home.title) return;
     if (!home.path) throw new Fatal(`Calendar toont "${periodName()}" in plaats van "${home.name}". Gestopt.`);
-    log(`  ↪︎ Calendar sprong naar "${periodName()}", terug naar "${home.name}"`);
+    if (!quiet) log(`  ↪︎ Calendar sprong naar "${periodName()}", terug naar "${home.name}"`);
     history.pushState({}, '', home.path);
     window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
     if (!(await waitFor(() => document.title === home.title, 5000))) {
@@ -798,6 +798,34 @@
       if (now !== last) { last = now; since = Date.now(); }
       return Date.now() - since > 800;
     }, 6000);
+  }
+
+  // Calendar search on a copy marker (switched like a period, no reload). Returns the hits in the destination
+  // as "3 dec 2026 15:45 – 16:50", or null when the result list doesn't show up. Call backToPeriod() afterwards.
+  async function findByMarker(marker, destId) {
+    history.pushState({}, '', `${location.pathname.replace(/\/r\/.*$/, '')}/r/search?q=${marker}`);
+    window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+    const main = () => document.querySelector('[role="main"]');
+    if (!(await waitFor(() => /^(zoekresultaten|search results)/i.test(norm(main()?.innerText)), 8000))) return null;
+    let last = '';
+    let since = Date.now();
+    await waitFor(() => {
+      const now = norm(main()?.innerText);
+      if (now !== last) { last = now; since = Date.now(); }
+      return Date.now() - since > 1000;
+    }, 6000);
+    const lang = document.documentElement.lang || navigator.language;
+    const hits = new Map();
+    for (const el of main().querySelectorAll('[data-eventid][role="button"]')) {
+      const id = el.getAttribute('data-eventid');
+      if (calIdOf(id) !== destId || hits.has(id)) continue;
+      const k = +el.closest('[data-datekey]')?.getAttribute('data-datekey');
+      const date = k ? new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short', year: 'numeric' })
+        .format(new Date(1970 + (k >> 9), ((k >> 5) & 15) - 1, k & 31)) : '?';
+      const time = norm(el.closest('[data-eventchip]')?.innerText).match(/\d{1,2}:\d{2}\s*–\s*\d{1,2}:\d{2}/)?.[0];
+      hits.set(id, `${date} ${time || '(hele dag)'}`);
+    }
+    return [...hits.values()];
   }
 
   // Calendar's own previous/next arrow ("Volgende week / dag / periode"), then wait until the chips settle.
@@ -852,7 +880,7 @@
       return;
     }
 
-    const total = { done: 0, updated: 0, toDo: 0, updates: 0, newOnes: 0, alreadyCopied: 0, excluded: 0, uncopyable: 0, failed: 0 };
+    const total = { done: 0, updated: 0, toDo: 0, updates: 0, newOnes: 0, alreadyCopied: 0, excluded: 0, changed: 0, uncopyable: 0, failed: 0 };
     const hidden = [];
     let error = false;
     let moved = 0;
@@ -891,6 +919,7 @@
         `⏭️ Al gekopieerd: ${total.alreadyCopied}`,
         ...(total.updates ? [`📍 Locatie bij te werken: ${total.updates}`] : []),
         `🚫 Uitgesloten: ${total.excluded}`,
+        ...(total.changed ? [`🔀 Verplaatst/gewijzigd (zelf aanpassen): ${total.changed}`] : []),
         ...lines,
         `⏱️ Duur: ${duration(t0)}`,
       ], hidden.length ? 12 : 8);
@@ -903,6 +932,7 @@
       `✅ Gekopieerd: ${total.done}/${total.toDo - total.updates}${total.newOnes ? ` (waarvan ${total.newOnes} als nieuwe afspraak)` : ''}`,
       `⏭️ Al gekopieerd: ${total.alreadyCopied}`,
       `🚫 Uitgesloten: ${total.excluded}`,
+      ...(total.changed ? [`🔀 Verplaatst/gewijzigd (zelf aanpassen): ${total.changed}`] : []),
       ...(total.uncopyable ? [`⏭️ Niet kopieerbaar: ${total.uncopyable}`] : []),
       ...(total.failed ? [`❌ Mislukt: ${total.failed}`] : []),
       ...lines,
@@ -1010,9 +1040,28 @@
     const seen = new Set(destKeys);
     let todo = sources.filter(i => !seen.has(i.key) && seen.add(i.key));
     const alreadyCopied = sources.length - todo.length + preCopied;
+    // No copy at this title+time: look the marker up, a copy elsewhere means the original was moved or resized.
+    // Not updated automatically yet: reported, and no second copy is made.
+    const changed = [];
+    if (todo.length && destId && home.path) {
+      for (const [n, i] of todo.entries()) {
+        if (stopRequested) break;
+        setBadge(`${tag === '1/1' ? '' : `${tag} · `}zoeken ${n + 1}/${todo.length}`);
+        const hits = await findByMarker(markerOf(i.id), destId);
+        await backToPeriod(true);
+        if (hits === null) throw new Fatal('Zoekresultaten van Calendar verschijnen niet. Gestopt.');
+        if (hits.length) changed.push({ ...i, hits });
+      }
+      todo = todo.filter(i => !changed.some(c => c.id === i.id));
+      for (const c of changed) {
+        log(c.hits.length === 1
+          ? `🔀 ${c.copyTitle || c.title} · ${c.when}: copy staat op ${c.hits[0]}. Verplaatst of gewijzigd, pas de copy zelf aan.`
+          : `⚠️ ${c.copyTitle || c.title} · ${c.when}: ${c.hits.length} copies met dezelfde marker (${c.hits.join('; ')}), handel zelf af.`);
+      }
+    } else if (todo.length) log('⚠️ Niet gezocht naar verplaatste copies (doel-ID of periode onbekend).');
     todo.push(...updates);
     const count = cal => items.filter(i => i.cal === cal).length;
-    log(`Bron: ${sources.length + preCopied} · al gekopieerd/dubbel: ${alreadyCopied} · doel: ${quick ? destLater.length : destKeys.size} · uitgesloten: ${count('excluded')} · nieuw aan te maken: ${sources.filter(i => i.kind).length} · niet aangevinkte typen: ${Object.keys(KINDS).map(count).reduce((a, b) => a + b)} · overig: ${count('other')}${updates.length ? ` · locatie bijwerken: ${updates.length}` : ''}`);
+    log(`Bron: ${sources.length + preCopied} · al gekopieerd/dubbel: ${alreadyCopied} · doel: ${quick ? destLater.length : destKeys.size} · uitgesloten: ${count('excluded')} · nieuw aan te maken: ${sources.filter(i => i.kind).length} · niet aangevinkte typen: ${Object.keys(KINDS).map(count).reduce((a, b) => a + b)} · overig: ${count('other')}${updates.length ? ` · locatie bijwerken: ${updates.length}` : ''}${changed.length ? ` · verplaatst/gewijzigd: ${changed.length}` : ''}`);
     if (cfg.limit > 0 && todo.length > cfg.limit) {
       todo = todo.slice(0, cfg.limit);
       log(`Limiet: eerste ${cfg.limit} worden gekopieerd.`);
@@ -1035,7 +1084,7 @@
       for (const u of todo.filter(i => i.cal === 'update')) log(`  [📍 locatie] ➜ ${u.title} · ${u.when}: "${u.oldLoc || '-'}" → "${u.loc || '-'}"`);
       log(`🔍 Zou ${todo.length} event(s) kopiëren of bijwerken (➜). Zet proefdraai uit om het echt te doen.`);
       return { toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, newOnes: todo.filter(i => i.kind).length, alreadyCopied,
-        excluded: count('excluded') };
+        excluded: count('excluded'), changed: changed.length };
     }
 
     let done = 0;
@@ -1076,7 +1125,7 @@
     }
     log(`Klaar: ${done} gekopieerd${updated ? `, ${updated} locatie(s) bijgewerkt` : ''} (${todo.length} te doen).`);
     return { done, updated, toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, newOnes: todo.filter(i => i.kind).length,
-      alreadyCopied, excluded: count('excluded'), uncopyable, failed, error: halted && !stopRequested };
+      alreadyCopied, excluded: count('excluded'), changed: changed.length, uncopyable, failed, error: halted && !stopRequested };
   }
 
   // Calendar names from the sidebar checkboxes ("My calendars" / "Mijn agenda's" etc.).
