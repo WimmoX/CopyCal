@@ -420,6 +420,48 @@
     }
   }
 
+  // One search word per source event (hash of its data-eventid, which survives moving it), so a later run
+  // can find the copy through Calendar search after the original was moved or changed length.
+  function markerOf(eventId) {
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (const c of eventId) {
+      const k = c.charCodeAt(0);
+      h1 = Math.imul(h1 ^ k, 2654435761);
+      h2 = Math.imul(h2 ^ k, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return 'copycal' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+  }
+
+  // Append the marker as the last line of the editor's description.
+  async function addMarker(item) {
+    const desc = field(FIELD.desc, '[role="textbox"]');
+    if (!desc) throw new Fatal('Beschrijvingsveld niet gevonden, marker niet geplaatst. Niet opgeslagen; sluit de editor zonder opslaan.');
+    const marker = markerOf(item.id);
+    if (!desc.innerText.includes(marker)) {
+      realClick(desc);
+      await sleep(300);
+      desc.focus();
+      const range = document.createRange();
+      range.selectNodeContents(desc);
+      range.collapse(false);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.execCommand('insertText', false, `${norm(desc.innerText) ? '\n\n' : ''}${marker}`);
+      await sleep(200);
+    }
+    if (!desc.innerText.includes(marker)) {
+      const active = document.activeElement;
+      log(`  beschrijvingsveld: <${desc.tagName.toLowerCase()}> bewerkbaar: ${desc.isContentEditable} · ` +
+        `${desc.innerText.length} tekens · focus: ${active === desc ? 'veld' : desc.contains(active) ? 'binnen veld' : `<${active?.tagName.toLowerCase()}> "${label(active || desc).slice(0, 30)}"`} · ` +
+        `velden met dit label: ${document.querySelectorAll(FIELD.desc.map(n => `[aria-label="${n}"]`).join(', ')).length}`);
+      throw new Fatal('Marker niet in de beschrijving gekomen. Niet opgeslagen; sluit de editor zonder opslaan.');
+    }
+    log(`  🏷️ marker: ${marker}`);
+  }
+
   // Tasks, out of office and focus time have no "Copy to": create a new event in the destination with the task's title, time and description.
   async function copyAsNew(item, cfg, destId) {
     const before = allEventIds();
@@ -480,6 +522,7 @@
       document.execCommand('insertText', false, item.desc);
       log(`  ✎ beschrijving: ${item.desc.length} tekens`);
     }
+    await addMarker(item);
 
     // Keep it from blocking time in the destination when the original doesn't (working locations never do).
     if (item.free || item.kind === 'werklocatie') {
@@ -578,6 +621,7 @@
       if (cfg.stripGuests) await stripGuests();
       if (cfg.stripReminders) await stripReminders();
       if (item.loc && field(FIELD.location)) await setLocation(item.loc);
+      await addMarker(item);
       if (item.recurring || !editorMatches(item.when).ok) await fixSeriesCopy(item);
       if (slow) await sleep(3000); // time to look at the editor before saving
       const check = editorMatches(item.when);

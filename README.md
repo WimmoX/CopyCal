@@ -34,6 +34,7 @@ Options: **Slow** puts a red outline on every element before clicking, to follow
 - **Checks**: before saving, the editor must show the event's day and start time; after saving, the copy must appear in the destination. Otherwise the run stops.
 - **Tasks, out of office, focus time, working locations** have no "Copy to". CopyCal recreates them as a plain event via Create → Event → More options, with the destination calendar, title, date/time (or all day) and description. The title gets a prefix (`Taak: `, `Afwezig: `, `Focus: `, `Locatie: `), which is also what the duplicate check compares on. Items marked free (and working locations) are saved as "Free". Recognised by id (`ttb_`/`tasks_` tasks, `_WL_` working locations) or the chip label.
 - **Reminders**: with *Remove reminders* on (default), every notification row in the editor is removed before saving, so the copy doesn't alert you a second time. Only applies to new copies.
+- **Marker**: every new copy gets one extra last line in its description, `copycal<hash>` (a hash of the source's event id, which stays the same when the original is moved). Calendar search finds the copy by that word at any date; groundwork for detecting moved or resized originals.
 - Follow-up dialogs ("Save without video conference?", "Don't send") are confirmed automatically.
 - Reschedules and cancellations are not synced; handle those by hand.
 
