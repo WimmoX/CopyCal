@@ -332,6 +332,7 @@
   // Right after saving, Google may show the new chip under a temporary id until the server answers,
   // so a chip that wasn't there before the copy also counts.
   async function verifyCopy(item, destId, before) {
+    await backToPeriod();
     const title = item.copyTitle || item.title;
     const found = await waitFor(() => findCopy(title, destId) || [...document.querySelectorAll('[data-eventid]')]
       .find(el => visible(el) && !before.has(el.getAttribute('data-eventid')) && el.innerText.includes(title)), 15000);
@@ -724,6 +725,37 @@
   };
   const periodName = () => document.title.split(' - ').pop();
 
+  // Dated URL of the period in view, from the day columns: data-datekey = ((year - 1970) << 9) | (month << 5) | day.
+  // Needed because a URL without a date means "around today", and Calendar sometimes returns there after a save.
+  function periodPath() {
+    const main = document.querySelector('[role="main"]') || document;
+    const keys = [...main.querySelectorAll('[data-datekey]')].filter(visible).map(e => +e.getAttribute('data-datekey')).filter(k => k > 0);
+    const view = location.pathname.match(/\/r\/([a-z]+)/)?.[1];
+    if (!keys.length || !view) return null;
+    const k = Math.min(...keys);
+    return `${location.pathname.replace(/\/r\/.*$/, '')}/r/${view}/${1970 + (k >> 9)}/${(k >> 5) & 15}/${k & 31}`;
+  }
+
+  // The period the current run works on; after saving a copy Calendar may show another one (e.g. "5 days from today").
+  let home = null;
+  async function backToPeriod() {
+    if (!home || document.title === home.title) return;
+    if (!home.path) throw new Fatal(`Calendar toont "${periodName()}" in plaats van "${home.name}". Gestopt.`);
+    log(`  ↪︎ Calendar sprong naar "${periodName()}", terug naar "${home.name}"`);
+    history.pushState({}, '', home.path);
+    window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+    if (!(await waitFor(() => document.title === home.title, 5000))) {
+      throw new Fatal(`Kan niet terug naar "${home.name}" (staat op "${periodName()}"). Gestopt.`);
+    }
+    let last = '';
+    let since = Date.now();
+    await waitFor(() => {
+      const now = visibleEventIds().join();
+      if (now !== last) { last = now; since = Date.now(); }
+      return Date.now() - since > 800;
+    }, 6000);
+  }
+
   // Calendar's own previous/next arrow ("Volgende week / dag / periode"), then wait until the chips settle.
   async function shiftPeriod(dir) {
     const re = dir > 0 ? RE.next : RE.prev;
@@ -798,6 +830,7 @@
       log(`❌ ${e.message}`);
       error = true;
     }
+    home = null;
     // Back to the start period, unless an error may have left an editor open.
     if (moved && !error) {
       log('↩︎ terug naar de beginperiode');
@@ -835,6 +868,7 @@
 
   // Scan and copy the period in view. Returns counts for the summary.
   async function runPeriod(cfg, tag) {
+    home = { title: document.title, name: periodName(), path: periodPath() };
     // "+3 more" hides events (crowded all-day row): they would be skipped, and hidden copies
     // in the destination would get copied twice.
     const more = hiddenEventButtons();
@@ -970,6 +1004,7 @@
       setBadge(`${n + 1}/${todo.length} · ${item.copyTitle || item.title}`);
       const first = item === todo[0];
       try {
+        await backToPeriod();
         if (item.cal === 'update') {
           await updateLocation(item);
           updated++;
