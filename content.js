@@ -10,6 +10,7 @@
     copyTo: /^(copy to|kopi[eë]ren naar|kopieer naar)\b/i,
     save: /^(save|opslaan)$/i,
     edit: /^(edit|edit event|bewerken|afspraak bewerken)$/i,
+    del: /^(delete|delete event|verwijderen|afspraak verwijderen)$/i,
     dontSend: /^(don't send|do not send|niet verzenden|niet versturen)$/i,
     close: /^(close|sluiten)$/i,
     next: /^(volgende|next) (dag|week|periode|day|week|period)$/i,
@@ -576,11 +577,17 @@
 
   // The original was moved, resized or renamed: change the existing copy in its own editor, so notes typed
   // into the copy stay. The description is left alone.
-  async function updateCopy(item) {
+  // Returns true when the copy was replaced instead (the description changed as well).
+  async function updateCopy(item, cfg, destId) {
     const start = startFromWhen(item.when);
     if (!start) throw new Error(`datum onbekend ("${item.when}"), overgeslagen`);
     const d = await openCopy(item.hit);
     if (!d) throw new Error('copy kon niet geopend worden');
+    const print = readBubble(d, cfg).desc.split('\n').find(l => MARKER_LINE.test(l))?.match(MARKER_LINE)[1];
+    if (print && 'd' + print !== fingerprintOf(item.desc)) {
+      log('  📝 ook de beschrijving is gewijzigd: copy wordt vervangen');
+      return replaceCopy(item, cfg, destId);
+    }
     const edit = findIn(d, RE.edit);
     if (!edit) throw new Error('knop "Bewerken" niet gevonden');
     await step(edit, 'bewerken');
@@ -609,6 +616,37 @@
     if (!(await waitFor(() => { const c = chipById(item.hit.id); return c && (!time || c.innerText.includes(time)); }, 15000))) {
       throw new Fatal('Bijgewerkt, maar de copy staat na 15 s niet op de nieuwe tijd in beeld. Gestopt; kijk waar hij is beland.');
     }
+    return false;
+  }
+
+  // Make a fresh copy of the original, and only once it shows up delete the old copy (to Calendar's trash).
+  async function replaceCopy(item, cfg, destId) {
+    await closeBubble();
+    await backToPeriod(true);
+    const before = allEventIds();
+    await (item.kind ? copyAsNew : copyEvent)(item, cfg, null);
+    await closeBubble();
+    await backToPeriod();
+    const title = item.copyTitle || item.title;
+    const fresh = await waitFor(() => [...document.querySelectorAll('[data-eventid]')].find(el => visible(el)
+      && !before.has(el.getAttribute('data-eventid')) && calIdOf(el.getAttribute('data-eventid')) === destId
+      && el.innerText.includes(title)), 15000);
+    if (!fresh) throw new Fatal('Nieuwe copy staat na 15 s niet in beeld; de oude is niet verwijderd. Gestopt.');
+    const d = await openCopy(item.hit);
+    if (!d) throw new Fatal('Oude copy kon niet geopend worden; er staan er nu twee, verwijder de oude zelf. Gestopt.');
+    if (calIdOf(item.hit.id) !== destId) throw new Fatal('Oude copy staat niet in de doelagenda?! Niets verwijderd. Gestopt.');
+    const del = findIn(d, RE.del);
+    if (!del) throw new Fatal('Knop "Afspraak verwijderen" niet gevonden; er staan er nu twee, verwijder de oude zelf. Gestopt.');
+    if (stopRequested) throw new Fatal('Gestopt vóór verwijderen; er staan er nu twee, verwijder de oude zelf.');
+    await step(del, 'oude copy verwijderen');
+    // A single event without guests is deleted at once; just in case, confirm a "Delete" dialog.
+    if (!(await waitFor(() => !chipById(item.hit.id), 3000))) {
+      const confirm = bubble() && findIn(bubble(), RE.del);
+      if (confirm) await step(confirm, 'bevestigen');
+      if (!(await waitFor(() => !chipById(item.hit.id), 8000))) throw new Fatal('Oude copy is na 10 s nog niet weg. Gestopt; kijk wat er staat.');
+    }
+    await backToPeriod(true);
+    return true;
   }
 
   // "Copy to" on a series instance opens the editor at 1 Jan 1970 with the series' recurrence.
@@ -922,7 +960,7 @@
     const excl = (cfg.exclude || '').split(/[\n,]/).map(norm).filter(Boolean);
     const periods = 1 + Math.max(0, Math.floor(cfg.ahead) || 0);
     log(`⚙️ bron: ${cfg.source || '?'} · limiet: ${cfg.limit || 'geen'} · periodes vooruit: ${periods - 1} · pauze: ${cfg.delay} ms · ` +
-      `beschrijvingen controleren: ${on('checkDesc')} · verplaatste bijwerken: ${on('updateMoved')} · ` +
+      `beschrijvingen controleren: ${on('checkDesc')} · gewijzigde bijwerken: ${on('updateMoved')} · ` +
       `ook: ${Object.values(KINDS).filter(k => cfg[k.opt]).map(k => k.icon).join('') || 'geen'} · ` +
       `uitsluiten: ${excl.length ? excl.join(', ') : 'niets'}${cfg.slow ? ' · langzaam' : ''}${cfg.verbose ? ' · uitgebreid log' : ''}`);
 
@@ -1060,7 +1098,8 @@
         preCopied++;
         if (cfg.checkDesc) {
           const src = await openBubble(id);
-          const srcDesc = src && readBubble(src, cfg).desc;
+          const { isDest, ...info } = src ? readBubble(src, cfg) : {};
+          const srcDesc = info.desc;
           await closeBubble();
           const cp = src && await openBubble(copyId);
           const line = cp && readBubble(cp, cfg).desc.split('\n').find(l => MARKER_LINE.test(l));
@@ -1068,7 +1107,10 @@
           if (!src || !cp) log(`⚠️ ${c.title}: beschrijving niet te vergelijken (popup opent niet)`);
           else if (!line?.match(MARKER_LINE)[1]) noPrint++;
           else if ('d' + line.match(MARKER_LINE)[1] !== fingerprintOf(srcDesc)) {
-            descChanged.push({ id, title: c.title, when: c.slot.replace('|', ' '), hits: [{ id: copyId, text: c.slot.replace('|', ' ') }], descOnly: true });
+            const it = { id, calId, cal: 'source', chip: c.parts.join(', '), loc: c.loc, ...info, descOnly: true,
+              hits: [{ id: copyId, key: null, text: c.slot.replace('|', ' ') }] };
+            if ((it.kind = kindOf(it))) it.copyTitle = copyTitleOf(it);
+            descChanged.push(it);
           }
         }
         // Option A: the location is on the chip, so a changed (or room-only) location is synced to the copy.
@@ -1125,7 +1167,7 @@
     // Not updated automatically yet: reported, and no second copy is made.
     const changed = [...descChanged];
     if (descChanged.length || noPrint) {
-      for (const c of descChanged) log(`📝 ${c.title} · ${c.when}: beschrijving van het origineel is gewijzigd, pas de copy zelf aan.`);
+      for (const c of descChanged) log(`📝 ${c.copyTitle || c.title} · ${c.when}: beschrijving van het origineel is gewijzigd${cfg.updateMoved ? '' : ', pas de copy zelf aan'}.`);
       if (noPrint) log(`ℹ️ ${noPrint} copie(s) zonder vingerafdruk (gemaakt vóór 0.30), beschrijving niet vergeleken.`);
     }
     if (todo.length && destId && home.path) {
@@ -1156,6 +1198,8 @@
         if (fix) todo.push({ ...c, cal: 'move', hit: c.hits[0] });
       }
     } else if (todo.length) log('⚠️ Niet gezocht naar verplaatste copies (doel-ID of periode onbekend).');
+    // A changed description: replace the copy ("Copy to" carries the formatted text along).
+    if (cfg.updateMoved) todo.push(...descChanged.map(c => ({ ...c, cal: 'replace', hit: c.hits[0] })));
     todo.push(...updates);
     const count = cal => items.filter(i => i.cal === cal).length;
     log(`Bron: ${sources.length + preCopied} · al gekopieerd/dubbel: ${alreadyCopied} · doel: ${quick ? destLater.length : destKeys.size} · uitgesloten: ${count('excluded')} · nieuw aan te maken: ${sources.filter(i => i.kind).length} · niet aangevinkte typen: ${Object.keys(KINDS).map(count).reduce((a, b) => a + b)} · overig: ${count('other')}${updates.length ? ` · locatie bijwerken: ${updates.length}` : ''}${changed.length ? ` · verplaatst/gewijzigd: ${changed.length}` : ''}`);
@@ -1179,9 +1223,10 @@
         }
       }
       for (const m of todo.filter(i => i.cal === 'move')) log(`  [🔀 bijwerken] ➜ ${m.copyTitle || m.title}: ${m.hits[0].text} → ${m.when}`);
+      for (const m of todo.filter(i => i.cal === 'replace')) log(`  [📝 vervangen] ➜ ${m.copyTitle || m.title} · ${m.when}`);
       for (const u of todo.filter(i => i.cal === 'update')) log(`  [📍 locatie] ➜ ${u.title} · ${u.when}: "${u.oldLoc || '-'}" → "${u.loc || '-'}"`);
       log(`🔍 Zou ${todo.length} event(s) kopiëren of bijwerken (➜). Zet proefdraai uit om het echt te doen.`);
-      return { toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, moves: todo.filter(i => i.cal === 'move').length, newOnes: todo.filter(i => i.kind).length, alreadyCopied,
+      return { toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, moves: todo.filter(i => i.cal === 'move' || i.cal === 'replace').length, newOnes: todo.filter(i => i.kind).length, alreadyCopied,
         excluded: count('excluded'), changed: changed.length };
     }
 
@@ -1197,10 +1242,11 @@
       const first = item === todo[0];
       try {
         await backToPeriod();
-        if (item.cal === 'move') {
-          await updateCopy(item);
+        if (item.cal === 'move' || item.cal === 'replace') {
+          const replaced = item.cal === 'replace' ? await replaceCopy(item, cfg, destId) : await updateCopy(item, cfg, destId);
           moved++;
-          log(`🔀 ${item.copyTitle || item.title}: copy bijgewerkt naar ${item.when}`);
+          log(replaced ? `📝 ${item.copyTitle || item.title} · ${item.when}: copy vervangen`
+            : `🔀 ${item.copyTitle || item.title}: copy bijgewerkt naar ${item.when}`);
           continue;
         }
         if (item.cal === 'update') {
@@ -1229,7 +1275,7 @@
       await sleep(cfg.delay);
     }
     log(`Klaar: ${done} gekopieerd${updated ? `, ${updated} locatie(s) bijgewerkt` : ''}${moved ? `, ${moved} copie(s) bijgewerkt` : ''} (${todo.length} te doen).`);
-    return { done, updated, moved, toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, moves: todo.filter(i => i.cal === 'move').length, newOnes: todo.filter(i => i.kind).length,
+    return { done, updated, moved, toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, moves: todo.filter(i => i.cal === 'move' || i.cal === 'replace').length, newOnes: todo.filter(i => i.kind).length,
       alreadyCopied, excluded: count('excluded'), changed: changed.length, uncopyable, failed, error: halted && !stopRequested };
   }
 
