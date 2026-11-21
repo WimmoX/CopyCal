@@ -1,12 +1,12 @@
 const DEFAULTS = {
-  source: '', dest: '', exclude: '', limit: 1, ahead: 5, delay: 1000, dryRun: true, slow: false, stripGuests: true, stripReminders: true, checkDesc: false, verbose: false, copyTasks: true, copyOoo: true, copyFocus: true, copyWorkloc: true, testMode: false,
+  source: '', dest: '', exclude: '', limit: 1, ahead: 5, delay: 1000, dryRun: true, slow: false, checkDesc: false, updateMoved: true, verbose: false, copyTasks: true, copyOoo: true, copyFocus: true, copyWorkloc: true, testMode: false,
 };
 const $ = id => document.getElementById(id);
 
 async function loadSettings() {
   const s = await chrome.storage.sync.get(DEFAULTS);
   for (const k of ['source', 'dest', 'exclude', 'limit', 'ahead', 'delay']) $(k).value = s[k];
-  for (const k of ['dryRun', 'slow', 'stripGuests', 'stripReminders', 'checkDesc', 'verbose', 'copyTasks', 'copyOoo', 'copyFocus', 'copyWorkloc', 'testMode']) $(k).checked = s[k];
+  for (const k of ['dryRun', 'slow', 'checkDesc', 'updateMoved', 'verbose', 'copyTasks', 'copyOoo', 'copyFocus', 'copyWorkloc', 'testMode']) $(k).checked = s[k];
 }
 
 function readSettings() {
@@ -19,9 +19,8 @@ function readSettings() {
     delay: Math.max(300, Number($('delay').value) || DEFAULTS.delay),
     dryRun: $('dryRun').checked,
     slow: $('slow').checked,
-    stripGuests: $('stripGuests').checked,
-    stripReminders: $('stripReminders').checked,
     checkDesc: $('checkDesc').checked,
+    updateMoved: $('updateMoved').checked,
     verbose: $('verbose').checked,
     copyTasks: $('copyTasks').checked,
     copyOoo: $('copyOoo').checked,

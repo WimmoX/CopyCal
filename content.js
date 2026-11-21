@@ -9,6 +9,7 @@
     options: /^(options|more options|opties|meer opties)$/i,
     copyTo: /^(copy to|kopi[eë]ren naar|kopieer naar)\b/i,
     save: /^(save|opslaan)$/i,
+    edit: /^(edit|edit event|bewerken|afspraak bewerken)$/i,
     dontSend: /^(don't send|do not send|niet verzenden|niet versturen)$/i,
     close: /^(close|sluiten)$/i,
     next: /^(volgende|next) (dag|week|periode|day|week|period)$/i,
@@ -342,22 +343,24 @@
   // The editor must show the original's day number and start time; a copied series once landed in 1983.
   // The editor lies on top of the (still rendered) calendar grid, so never search the whole page:
   // walk up from the Save button to the first container holding the editor's date and time fields.
-  function editorRoot() {
+  // When editing an existing event its own id is inside the editor; only other events mean the grid.
+  function editorRoot(ownId = null) {
     const save = findIn(document, RE.save);
     for (let n = save?.parentElement; n && n !== document.body; n = n.parentElement) {
       const text = [...n.querySelectorAll('input, button, [role="button"], [role="combobox"]')]
         .map(el => norm(el.value ?? '') || label(el)).join(' | ');
-      if (/\b(19|20)\d{2}\b/.test(text) && /\d{1,2}:\d{2}/.test(text) && !n.querySelector('[data-eventid]')) return n;
+      const others = [...n.querySelectorAll('[data-eventid]')].some(el => el.getAttribute('data-eventid') !== ownId);
+      if (/\b(19|20)\d{2}\b/.test(text) && /\d{1,2}:\d{2}/.test(text) && !others) return n;
     }
     return null;
   }
 
-  function editorMatches(when) {
+  function editorMatches(when, ownId = null) {
     const [datePart, timePart = ''] = when.split('⋅');
     const day = datePart.match(/\b(\d{1,2})\b/)?.[1];
     const time = timePart.match(/(\d{1,2}):(\d{2})/);
-    const root = editorRoot();
-    if (!root) return { ok: false, dayOk: false, timeOk: false };
+    const root = editorRoot(ownId);
+    if (!root) return { ok: false, dayOk: false, timeOk: false, noRoot: true };
     const text = [
       ...[...root.querySelectorAll('input')].map(i => i.value),
       ...[...root.querySelectorAll('button, [role="button"], [role="combobox"]')].map(label),
@@ -500,27 +503,9 @@
     if (norm(cal.innerText) !== norm(cfg.dest)) throw new Fatal('Doelagenda niet gekozen. Niet opgeslagen.');
 
     await typeInto(field(FIELD.title), item.copyTitle, 'titel', false);
-    const lang = document.documentElement.lang || navigator.language;
-    const fmtDate = d => new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short', year: 'numeric' }).format(d);
-    const fmtTime = d => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(d);
     const allDay = field(FIELD.allDay);
-    if (start.allDay) {
-      if (allDay && !allDay.checked) { await step(allDay, 'hele dag'); await sleep(500); }
-      await typeInto(field(FIELD.startDate), fmtDate(start.date), 'datum');
-      // The default new event can run past midnight (late in the evening), which makes "all day" two days.
-      await typeInto(field(FIELD.endDate), fmtDate(start.date), 'einddatum');
-    } else {
-      const t = [...item.when.split('⋅')[1].matchAll(/(\d{1,2}):(\d{2})/g)];
-      const end = new Date(start.date);
-      if (t[1]) {
-        end.setHours(Number(t[1][1]), Number(t[1][2]));
-        if (end <= start.date) end.setDate(end.getDate() + 1); // past midnight
-      } else end.setMinutes(end.getMinutes() + 30);
-      await typeInto(field(FIELD.startDate), fmtDate(start.date), 'datum');
-      await typeInto(field(FIELD.startTime), fmtTime(start.date), 'begintijd');
-      await typeInto(field(FIELD.endTime), fmtTime(end), 'eindtijd');
-      await typeInto(field(FIELD.endDate), fmtDate(end), 'einddatum');
-    }
+    if (start.allDay && allDay && !allDay.checked) { await step(allDay, 'hele dag'); await sleep(500); }
+    await setDateTime(start, item.when);
     const desc = field(FIELD.desc, '[role="textbox"]');
     if (item.desc && desc) {
       realClick(desc);
@@ -543,7 +528,7 @@
       }
     }
 
-    if (cfg.stripReminders) await stripReminders();
+    await stripReminders();
     if (slow) await sleep(3000);
     const check = editorMatches(item.when);
     if (!check.ok || field(FIELD.title)?.value !== item.copyTitle) {
@@ -553,6 +538,77 @@
     await step(findIn(document, RE.save), 'opslaan');
     if (!(await confirmSave())) throw new Fatal('Na opslaan een onbekende melding, of de editor sluit niet. Gestopt.');
     if (destId) await verifyCopy(item, destId, before);
+  }
+
+  // Date and times in the full editor, from the popup's start and its "⋅09:00 – 09:30" line.
+  async function setDateTime(start, when) {
+    const lang = document.documentElement.lang || navigator.language;
+    const fmtDate = d => new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short', year: 'numeric' }).format(d);
+    const fmtTime = d => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(d);
+    if (start.allDay) {
+      await typeInto(field(FIELD.startDate), fmtDate(start.date), 'datum');
+      // The default new event can run past midnight (late in the evening), which makes "all day" two days.
+      await typeInto(field(FIELD.endDate), fmtDate(start.date), 'einddatum');
+      return;
+    }
+    const t = [...when.split('⋅')[1].matchAll(/(\d{1,2}):(\d{2})/g)];
+    const end = new Date(start.date);
+    if (t[1]) {
+      end.setHours(Number(t[1][1]), Number(t[1][2]));
+      if (end <= start.date) end.setDate(end.getDate() + 1); // past midnight
+    } else end.setMinutes(end.getMinutes() + 30);
+    await typeInto(field(FIELD.startDate), fmtDate(start.date), 'datum');
+    await typeInto(field(FIELD.startTime), fmtTime(start.date), 'begintijd');
+    await typeInto(field(FIELD.endTime), fmtTime(end), 'eindtijd');
+    await typeInto(field(FIELD.endDate), fmtDate(end), 'einddatum');
+  }
+
+  // A copy found by its marker: open it in view, or else in a day view of its date.
+  async function openCopy(hit) {
+    if (!chipById(hit.id) && hit.key) {
+      const k = hit.key;
+      history.pushState({}, '', `${location.pathname.replace(/\/r\/.*$/, '')}/r/day/${1970 + (k >> 9)}/${(k >> 5) & 15}/${k & 31}`);
+      window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+      await waitFor(() => chipById(hit.id), 8000);
+    }
+    return chipById(hit.id) ? openBubble(hit.id) : null;
+  }
+
+  // The original was moved, resized or renamed: change the existing copy in its own editor, so notes typed
+  // into the copy stay. The description is left alone.
+  async function updateCopy(item) {
+    const start = startFromWhen(item.when);
+    if (!start) throw new Error(`datum onbekend ("${item.when}"), overgeslagen`);
+    const d = await openCopy(item.hit);
+    if (!d) throw new Error('copy kon niet geopend worden');
+    const edit = findIn(d, RE.edit);
+    if (!edit) throw new Error('knop "Bewerken" niet gevonden');
+    await step(edit, 'bewerken');
+    if (!(await waitFor(() => field(FIELD.title), 6000))) throw new Fatal('Editor opent niet.');
+    log('  editor geopend');
+    if (start.allDay !== !!field(FIELD.allDay)?.checked) {
+      throw new Fatal('Origineel en copy verschillen in "hele dag"; pas dit zelf aan. Niet opgeslagen; sluit de editor zonder opslaan.');
+    }
+    const title = item.copyTitle || item.title;
+    if (field(FIELD.title).value !== title) await typeInto(field(FIELD.title), title, 'titel', false);
+    await setDateTime(start, item.when);
+    if (slow) await sleep(3000);
+    const check = editorMatches(item.when, item.hit.id);
+    const titleOk = field(FIELD.title)?.value === title;
+    if (!check.ok || !titleOk) {
+      log(`  controle: editorvak ${check.noRoot ? 'niet gevonden' : 'gevonden'} · dag ${check.dayOk ? 'ok' : 'fout'} · ` +
+        `tijd ${check.timeOk ? 'ok' : 'fout'} · titel ${titleOk ? 'ok' : `fout ("${field(FIELD.title)?.value}")`}`);
+      throw new Fatal('Editor toont niet de titel/dag/tijd van het origineel. Niet opgeslagen; sluit de editor zonder opslaan.');
+    }
+    if (stopRequested) throw new Fatal('Gestopt vóór opslaan; de editor staat nog open, sluit hem zonder op te slaan.');
+    await step(findIn(document, RE.save), 'opslaan');
+    if (!(await confirmSave())) throw new Fatal('Na opslaan een onbekende melding, of de editor sluit niet. Gestopt.');
+    await closeBubble();
+    await backToPeriod(true);
+    const time = item.when.split('⋅')[1]?.match(/\d{1,2}:\d{2}/)?.[0];
+    if (!(await waitFor(() => { const c = chipById(item.hit.id); return c && (!time || c.innerText.includes(time)); }, 15000))) {
+      throw new Fatal('Bijgewerkt, maar de copy staat na 15 s niet op de nieuwe tijd in beeld. Gestopt; kijk waar hij is beland.');
+    }
   }
 
   // "Copy to" on a series instance opens the editor at 1 Jan 1970 with the series' recurrence.
@@ -624,8 +680,9 @@
     const save = await waitFor(() => findIn(document, RE.save), 6000);
     log(save ? '  editor geopend' : '  geen editor (direct gekopieerd?)');
     if (save) {
-      if (cfg.stripGuests) await stripGuests();
-      if (cfg.stripReminders) await stripReminders();
+      // Guests and reminders never go along: no invites from the copy, no second alert.
+      await stripGuests();
+      await stripReminders();
       if (item.loc && field(FIELD.location)) await setLocation(item.loc);
       await addMarker(item);
       if (item.recurring || !editorMatches(item.when).ok) await fixSeriesCopy(item);
@@ -807,7 +864,8 @@
   }
 
   // Calendar search on a copy marker (switched like a period, no reload). Returns the hits in the destination
-  // as "3 dec 2026 15:45 – 16:50", or null when the result list doesn't show up. Call backToPeriod() afterwards.
+  // ({ id, key: data-datekey, text: "3 dec 2026 15:45 – 16:50" }), or null when the result list doesn't show up.
+  // Call backToPeriod() afterwards.
   async function findByMarker(marker, destId) {
     history.pushState({}, '', `${location.pathname.replace(/\/r\/.*$/, '')}/r/search?q=${marker}`);
     window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
@@ -829,7 +887,7 @@
       const date = k ? new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short', year: 'numeric' })
         .format(new Date(1970 + (k >> 9), ((k >> 5) & 15) - 1, k & 31)) : '?';
       const time = norm(el.closest('[data-eventchip]')?.innerText).match(/\d{1,2}:\d{2}\s*–\s*\d{1,2}:\d{2}/)?.[0];
-      hits.set(id, `${date} ${time || '(hele dag)'}`);
+      hits.set(id, { id, key: k || null, text: `${date} ${time || '(hele dag)'}` });
     }
     return [...hits.values()];
   }
@@ -864,7 +922,7 @@
     const excl = (cfg.exclude || '').split(/[\n,]/).map(norm).filter(Boolean);
     const periods = 1 + Math.max(0, Math.floor(cfg.ahead) || 0);
     log(`⚙️ bron: ${cfg.source || '?'} · limiet: ${cfg.limit || 'geen'} · periodes vooruit: ${periods - 1} · pauze: ${cfg.delay} ms · ` +
-      `gasten weg: ${on('stripGuests')} · herinneringen weg: ${on('stripReminders')} · beschrijvingen controleren: ${on('checkDesc')} · ` +
+      `beschrijvingen controleren: ${on('checkDesc')} · verplaatste bijwerken: ${on('updateMoved')} · ` +
       `ook: ${Object.values(KINDS).filter(k => cfg[k.opt]).map(k => k.icon).join('') || 'geen'} · ` +
       `uitsluiten: ${excl.length ? excl.join(', ') : 'niets'}${cfg.slow ? ' · langzaam' : ''}${cfg.verbose ? ' · uitgebreid log' : ''}`);
 
@@ -886,7 +944,7 @@
       return;
     }
 
-    const total = { done: 0, updated: 0, toDo: 0, updates: 0, newOnes: 0, alreadyCopied: 0, excluded: 0, changed: 0, uncopyable: 0, failed: 0 };
+    const total = { done: 0, updated: 0, moved: 0, toDo: 0, updates: 0, moves: 0, newOnes: 0, alreadyCopied: 0, excluded: 0, changed: 0, uncopyable: 0, failed: 0 };
     const hidden = [];
     let error = false;
     let moved = 0;
@@ -921,11 +979,12 @@
     ];
     if (cfg.dryRun) {
       showSummary(stopRequested ? '⏹️ CopyCal gestopt' : '🔍 Proefdraai klaar', [
-        `➜ Te kopiëren: ${total.toDo - total.updates}${total.newOnes ? ` (waarvan ${total.newOnes} als nieuwe afspraak)` : ''}`,
+        `➜ Te kopiëren: ${total.toDo - total.updates - total.moves}${total.newOnes ? ` (waarvan ${total.newOnes} als nieuwe afspraak)` : ''}`,
         `⏭️ Al gekopieerd: ${total.alreadyCopied}`,
         ...(total.updates ? [`📍 Locatie bij te werken: ${total.updates}`] : []),
+        ...(total.moves ? [`🔀 Copy bij te werken: ${total.moves}`] : []),
         `🚫 Uitgesloten: ${total.excluded}`,
-        ...(total.changed ? [`🔀 Verplaatst/gewijzigd (zelf aanpassen): ${total.changed}`] : []),
+        ...(total.changed > total.moves ? [`🔀 Verplaatst/gewijzigd (zelf aanpassen): ${total.changed - total.moves}`] : []),
         ...lines,
         `⏱️ Duur: ${duration(t0)}`,
       ], hidden.length ? 12 : 8);
@@ -935,10 +994,11 @@
       : total.failed || hidden.length ? '⚠️ CopyCal klaar, met fouten' : '✅ CopyCal voltooid!!';
     showSummary(title, [
       ...(total.updated ? [`📍 Locatie bijgewerkt: ${total.updated}`] : []),
-      `✅ Gekopieerd: ${total.done}/${total.toDo - total.updates}${total.newOnes ? ` (waarvan ${total.newOnes} als nieuwe afspraak)` : ''}`,
+      ...(total.moves ? [`🔀 Copy bijgewerkt: ${total.moved}/${total.moves}`] : []),
+      `✅ Gekopieerd: ${total.done}/${total.toDo - total.updates - total.moves}${total.newOnes ? ` (waarvan ${total.newOnes} als nieuwe afspraak)` : ''}`,
       `⏭️ Al gekopieerd: ${total.alreadyCopied}`,
       `🚫 Uitgesloten: ${total.excluded}`,
-      ...(total.changed ? [`🔀 Verplaatst/gewijzigd (zelf aanpassen): ${total.changed}`] : []),
+      ...(total.changed > total.moves ? [`🔀 Verplaatst/gewijzigd (zelf aanpassen): ${total.changed - total.moves}`] : []),
       ...(total.uncopyable ? [`⏭️ Niet kopieerbaar: ${total.uncopyable}`] : []),
       ...(total.failed ? [`❌ Mislukt: ${total.failed}`] : []),
       ...lines,
@@ -1008,7 +1068,7 @@
           if (!src || !cp) log(`⚠️ ${c.title}: beschrijving niet te vergelijken (popup opent niet)`);
           else if (!line?.match(MARKER_LINE)[1]) noPrint++;
           else if ('d' + line.match(MARKER_LINE)[1] !== fingerprintOf(srcDesc)) {
-            descChanged.push({ id, title: c.title, when: c.slot.replace('|', ' '), hits: [c.slot.replace('|', ' ')], descOnly: true });
+            descChanged.push({ id, title: c.title, when: c.slot.replace('|', ' '), hits: [{ id: copyId, text: c.slot.replace('|', ' ') }], descOnly: true });
           }
         }
         // Option A: the location is on the chip, so a changed (or room-only) location is synced to the copy.
@@ -1081,16 +1141,19 @@
             const d = await openBubble(id);
             const line = d && readBubble(d, cfg).desc.split('\n').find(l => MARKER_LINE.test(l));
             await closeBubble();
-            if (line?.split(' ')[0] === markerOf(i.id)) hits.push(chips.get(id).slot.replace('|', ' '));
+            if (line?.split(' ')[0] === markerOf(i.id)) hits.push({ id, key: null, text: chips.get(id).slot.replace('|', ' ') });
           }
         }
         if (hits.length) changed.push({ ...i, hits });
       }
       todo = todo.filter(i => !changed.some(c => c.id === i.id));
       for (const c of changed.filter(c => !c.descOnly)) {
+        const fix = cfg.updateMoved && c.hits.length === 1;
         log(c.hits.length === 1
-          ? `🔀 ${c.copyTitle || c.title} · ${c.when}: copy staat op ${c.hits[0]}. Verplaatst of gewijzigd, pas de copy zelf aan.`
-          : `⚠️ ${c.copyTitle || c.title} · ${c.when}: ${c.hits.length} copies met dezelfde marker (${c.hits.join('; ')}), handel zelf af.`);
+          ? `🔀 ${c.copyTitle || c.title} · ${c.when}: copy staat op ${c.hits[0].text}. Verplaatst of gewijzigd${fix ? '' : ', pas de copy zelf aan'}.`
+          : `⚠️ ${c.copyTitle || c.title} · ${c.when}: ${c.hits.length} copies met dezelfde marker (${c.hits.map(h => h.text).join('; ')}), handel zelf af.`);
+        // Updating the copy goes through the normal to-do list (limit, dry run, stop).
+        if (fix) todo.push({ ...c, cal: 'move', hit: c.hits[0] });
       }
     } else if (todo.length) log('⚠️ Niet gezocht naar verplaatste copies (doel-ID of periode onbekend).');
     todo.push(...updates);
@@ -1115,14 +1178,16 @@
           log(`      knoppen: ${i.buttons.join(', ')}`);
         }
       }
+      for (const m of todo.filter(i => i.cal === 'move')) log(`  [🔀 bijwerken] ➜ ${m.copyTitle || m.title}: ${m.hits[0].text} → ${m.when}`);
       for (const u of todo.filter(i => i.cal === 'update')) log(`  [📍 locatie] ➜ ${u.title} · ${u.when}: "${u.oldLoc || '-'}" → "${u.loc || '-'}"`);
       log(`🔍 Zou ${todo.length} event(s) kopiëren of bijwerken (➜). Zet proefdraai uit om het echt te doen.`);
-      return { toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, newOnes: todo.filter(i => i.kind).length, alreadyCopied,
+      return { toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, moves: todo.filter(i => i.cal === 'move').length, newOnes: todo.filter(i => i.kind).length, alreadyCopied,
         excluded: count('excluded'), changed: changed.length };
     }
 
     let done = 0;
     let updated = 0;
+    let moved = 0;
     let failed = 0;
     let uncopyable = 0;
     let halted = false;
@@ -1132,6 +1197,12 @@
       const first = item === todo[0];
       try {
         await backToPeriod();
+        if (item.cal === 'move') {
+          await updateCopy(item);
+          moved++;
+          log(`🔀 ${item.copyTitle || item.title}: copy bijgewerkt naar ${item.when}`);
+          continue;
+        }
         if (item.cal === 'update') {
           await updateLocation(item);
           updated++;
@@ -1157,8 +1228,8 @@
       }
       await sleep(cfg.delay);
     }
-    log(`Klaar: ${done} gekopieerd${updated ? `, ${updated} locatie(s) bijgewerkt` : ''} (${todo.length} te doen).`);
-    return { done, updated, toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, newOnes: todo.filter(i => i.kind).length,
+    log(`Klaar: ${done} gekopieerd${updated ? `, ${updated} locatie(s) bijgewerkt` : ''}${moved ? `, ${moved} copie(s) bijgewerkt` : ''} (${todo.length} te doen).`);
+    return { done, updated, moved, toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, moves: todo.filter(i => i.cal === 'move').length, newOnes: todo.filter(i => i.kind).length,
       alreadyCopied, excluded: count('excluded'), changed: changed.length, uncopyable, failed, error: halted && !stopRequested };
   }
 
@@ -1200,9 +1271,9 @@
     if (e.data.copycal === 'stop') return emergencyStop();
     if (e.data.copycal !== 'start') return;
     // Same defaults as the popup, for settings that were never saved.
-    const cfg = { exclude: '', limit: 1, delay: 1000, dryRun: true, slow: false, stripGuests: true, stripReminders: true, checkDesc: false, ahead: 5,
+    const cfg = { exclude: '', limit: 1, delay: 1000, dryRun: true, slow: false, checkDesc: false, updateMoved: true, ahead: 5,
       copyTasks: true, copyOoo: true, copyFocus: true, copyWorkloc: true, ...await chrome.storage.sync.get(null) };
-    for (const k of ['dryRun', 'limit', 'slow', 'ahead', 'checkDesc']) if (k in e.data) cfg[k] = e.data[k];
+    for (const k of ['dryRun', 'limit', 'slow', 'ahead', 'checkDesc', 'updateMoved']) if (k in e.data) cfg[k] = e.data[k];
     cfg.verbose = false;
     console.info(`[CopyCal] testmodus: start (proefdraai=${cfg.dryRun}, limiet=${cfg.limit})`);
     startRun(cfg);
