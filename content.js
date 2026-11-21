@@ -452,14 +452,18 @@
       realClick(desc);
       await sleep(300);
       desc.focus();
+      // Google cuts a description that is too long at the end (about 7,000 characters of text were kept),
+      // so a long one gets the marker on top instead.
+      const top = desc.innerText.length > 5000;
       const range = document.createRange();
       range.selectNodeContents(desc);
-      range.collapse(false);
+      range.collapse(top);
       const sel = getSelection();
       sel.removeAllRanges();
       sel.addRange(range);
-      // Always an empty line above it to type in.
-      document.execCommand('insertText', false, `${norm(desc.innerText) ? '\n\n' : '\n'}${marker} ${fingerprintOf(item.desc)}`);
+      const line = `${marker} ${fingerprintOf(item.desc)}`;
+      // At the end: always an empty line above it to type in.
+      document.execCommand('insertText', false, top ? `${line}\n\n` : `${norm(desc.innerText) ? '\n\n' : '\n'}${line}`);
       await sleep(200);
     }
     if (!desc.innerText.includes(marker)) {
@@ -469,7 +473,7 @@
         `velden met dit label: ${document.querySelectorAll(FIELD.desc.map(n => `[aria-label="${n}"]`).join(', ')).length}`);
       throw new Fatal('Marker niet in de beschrijving gekomen. Niet opgeslagen; sluit de editor zonder opslaan.');
     }
-    log(`  🏷️ marker: ${marker}`);
+    log(`  🏷️ marker: ${marker}${desc.innerText.indexOf(marker) < 50 && norm(desc.innerText).length > 100 ? ' (bovenaan, lange beschrijving)' : ''}`);
   }
 
   // Tasks, out of office and focus time have no "Copy to": create a new event in the destination with the task's title, time and description.
