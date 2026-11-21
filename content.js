@@ -449,7 +449,7 @@
       const sel = getSelection();
       sel.removeAllRanges();
       sel.addRange(range);
-      document.execCommand('insertText', false, `${norm(desc.innerText) ? '\n\n' : ''}${marker}`);
+      document.execCommand('insertText', false, `${norm(desc.innerText) ? '\n\n' : '\n'}${marker}`); // always an empty line above it to type in
       await sleep(200);
     }
     if (!desc.innerText.includes(marker)) {
