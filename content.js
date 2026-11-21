@@ -443,6 +443,18 @@
   // Fingerprint of the original's description (popup text, without a marker line), to notice it changed later.
   const fingerprintOf = desc => 'd' + markerOf((desc || '').split('\n').filter(l => !MARKER_LINE.test(l)).join('\n')).slice(7);
 
+  const MAX_DESC = 5000;
+  // Text position after `max` characters of the description, or null when it is shorter.
+  function cutPoint(root, max) {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let seen = 0;
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (seen + n.data.length > max) return { node: n, offset: max - seen };
+      seen += n.data.length;
+    }
+    return null;
+  }
+
   // Append the marker as the last line of the editor's description.
   async function addMarker(item) {
     const desc = field(FIELD.desc, '[role="textbox"]');
@@ -453,17 +465,19 @@
       await sleep(300);
       desc.focus();
       // Google cuts a description that is too long at the end (about 7,000 characters of text were kept),
-      // so a long one gets the marker on top instead.
-      const top = desc.innerText.length > 5000;
+      // which would take the marker with it: cut a long one ourselves, so the marker stays the last line.
       const range = document.createRange();
       range.selectNodeContents(desc);
-      range.collapse(top);
+      range.collapse(false);
+      const cut = cutPoint(desc, MAX_DESC);
+      if (cut) range.setStart(cut.node, cut.offset);
       const sel = getSelection();
       sel.removeAllRanges();
       sel.addRange(range);
       const line = `${marker} ${fingerprintOf(item.desc)}`;
-      // At the end: always an empty line above it to type in.
-      document.execCommand('insertText', false, top ? `${line}\n\n` : `${norm(desc.innerText) ? '\n\n' : '\n'}${line}`);
+      // Always an empty line above it.
+      document.execCommand('insertText', false, `${cut ? '…' : ''}${norm(desc.innerText) ? '\n\n' : '\n'}${line}`);
+      if (cut) log(`  ✂️ beschrijving ingekort tot ${MAX_DESC} tekens (Google kapt lange beschrijvingen af)`);
       await sleep(200);
     }
     if (!desc.innerText.includes(marker)) {
@@ -473,7 +487,7 @@
         `velden met dit label: ${document.querySelectorAll(FIELD.desc.map(n => `[aria-label="${n}"]`).join(', ')).length}`);
       throw new Fatal('Marker niet in de beschrijving gekomen. Niet opgeslagen; sluit de editor zonder opslaan.');
     }
-    log(`  🏷️ marker: ${marker}${desc.innerText.indexOf(marker) < 50 && norm(desc.innerText).length > 100 ? ' (bovenaan, lange beschrijving)' : ''}`);
+    log(`  🏷️ marker: ${marker}`);
   }
 
   // Tasks, out of office and focus time have no "Copy to": create a new event in the destination with the task's title, time and description.
