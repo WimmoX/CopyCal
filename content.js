@@ -434,6 +434,11 @@
     return 'copycal' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
   }
 
+  // Marker line in a copy: "copycal<id hash> d<description hash>".
+  const MARKER_LINE = /^copycal[a-z0-9]+(?: d([a-z0-9]+))?$/i;
+  // Fingerprint of the original's description (popup text, without a marker line), to notice it changed later.
+  const fingerprintOf = desc => 'd' + markerOf((desc || '').split('\n').filter(l => !MARKER_LINE.test(l)).join('\n')).slice(7);
+
   // Append the marker as the last line of the editor's description.
   async function addMarker(item) {
     const desc = field(FIELD.desc, '[role="textbox"]');
@@ -449,7 +454,8 @@
       const sel = getSelection();
       sel.removeAllRanges();
       sel.addRange(range);
-      document.execCommand('insertText', false, `${norm(desc.innerText) ? '\n\n' : '\n'}${marker}`); // always an empty line above it to type in
+      // Always an empty line above it to type in.
+      document.execCommand('insertText', false, `${norm(desc.innerText) ? '\n\n' : '\n'}${marker} ${fingerprintOf(item.desc)}`);
       await sleep(200);
     }
     if (!desc.innerText.includes(marker)) {
@@ -858,7 +864,7 @@
     const excl = (cfg.exclude || '').split(/[\n,]/).map(norm).filter(Boolean);
     const periods = 1 + Math.max(0, Math.floor(cfg.ahead) || 0);
     log(`⚙️ bron: ${cfg.source || '?'} · limiet: ${cfg.limit || 'geen'} · periodes vooruit: ${periods - 1} · pauze: ${cfg.delay} ms · ` +
-      `gasten weg: ${on('stripGuests')} · herinneringen weg: ${on('stripReminders')} · ` +
+      `gasten weg: ${on('stripGuests')} · herinneringen weg: ${on('stripReminders')} · beschrijvingen controleren: ${on('checkDesc')} · ` +
       `ook: ${Object.values(KINDS).filter(k => cfg[k.opt]).map(k => k.icon).join('') || 'geen'} · ` +
       `uitsluiten: ${excl.length ? excl.join(', ') : 'niets'}${cfg.slow ? ' · langzaam' : ''}${cfg.verbose ? ' · uitgebreid log' : ''}`);
 
@@ -973,6 +979,8 @@
     const destLater = [];
     let skippedUnopened = 0;
     let preCopied = 0;
+    let noPrint = 0;
+    const descChanged = [];
     const items = [];
     for (const [n, id] of ids.entries()) {
       if (stopRequested) break;
@@ -990,6 +998,19 @@
       const copyId = quick && calId === srcId && chipCopied(c, destSigs);
       if (copyId) {
         preCopied++;
+        if (cfg.checkDesc) {
+          const src = await openBubble(id);
+          const srcDesc = src && readBubble(src, cfg).desc;
+          await closeBubble();
+          const cp = src && await openBubble(copyId);
+          const line = cp && readBubble(cp, cfg).desc.split('\n').find(l => MARKER_LINE.test(l));
+          await closeBubble();
+          if (!src || !cp) log(`⚠️ ${c.title}: beschrijving niet te vergelijken (popup opent niet)`);
+          else if (!line?.match(MARKER_LINE)[1]) noPrint++;
+          else if ('d' + line.match(MARKER_LINE)[1] !== fingerprintOf(srcDesc)) {
+            descChanged.push({ id, title: c.title, when: c.slot.replace('|', ' '), hits: [c.slot.replace('|', ' ')], descOnly: true });
+          }
+        }
         // Option A: the location is on the chip, so a changed (or room-only) location is synced to the copy.
         const old = chips.get(copyId).loc;
         if (c.loc !== old && !kindOf({ id, chip: c.parts.join(', ') })) {
@@ -1042,18 +1063,31 @@
     const alreadyCopied = sources.length - todo.length + preCopied;
     // No copy at this title+time: look the marker up, a copy elsewhere means the original was moved or resized.
     // Not updated automatically yet: reported, and no second copy is made.
-    const changed = [];
+    const changed = [...descChanged];
+    if (descChanged.length || noPrint) {
+      for (const c of descChanged) log(`📝 ${c.title} · ${c.when}: beschrijving van het origineel is gewijzigd, pas de copy zelf aan.`);
+      if (noPrint) log(`ℹ️ ${noPrint} copie(s) zonder vingerafdruk (gemaakt vóór 0.30), beschrijving niet vergeleken.`);
+    }
     if (todo.length && destId && home.path) {
       for (const [n, i] of todo.entries()) {
         if (stopRequested) break;
         setBadge(`${tag === '1/1' ? '' : `${tag} · `}zoeken ${n + 1}/${todo.length}`);
-        const hits = await findByMarker(markerOf(i.id), destId);
+        let hits = await findByMarker(markerOf(i.id), destId);
         await backToPeriod(true);
         if (hits === null) throw new Fatal('Zoekresultaten van Calendar verschijnen niet. Gestopt.');
+        // Calendar search lags behind fresh events: also read the marker of same-title copies in view.
+        if (!hits.length) {
+          for (const id of ids.filter(id => calOf(id) === destId && chips.get(id).title === (i.copyTitle || i.title))) {
+            const d = await openBubble(id);
+            const line = d && readBubble(d, cfg).desc.split('\n').find(l => MARKER_LINE.test(l));
+            await closeBubble();
+            if (line?.split(' ')[0] === markerOf(i.id)) hits.push(chips.get(id).slot.replace('|', ' '));
+          }
+        }
         if (hits.length) changed.push({ ...i, hits });
       }
       todo = todo.filter(i => !changed.some(c => c.id === i.id));
-      for (const c of changed) {
+      for (const c of changed.filter(c => !c.descOnly)) {
         log(c.hits.length === 1
           ? `🔀 ${c.copyTitle || c.title} · ${c.when}: copy staat op ${c.hits[0]}. Verplaatst of gewijzigd, pas de copy zelf aan.`
           : `⚠️ ${c.copyTitle || c.title} · ${c.when}: ${c.hits.length} copies met dezelfde marker (${c.hits.join('; ')}), handel zelf af.`);
@@ -1166,9 +1200,9 @@
     if (e.data.copycal === 'stop') return emergencyStop();
     if (e.data.copycal !== 'start') return;
     // Same defaults as the popup, for settings that were never saved.
-    const cfg = { exclude: '', limit: 1, delay: 1000, dryRun: true, slow: false, stripGuests: true, stripReminders: true, ahead: 5,
+    const cfg = { exclude: '', limit: 1, delay: 1000, dryRun: true, slow: false, stripGuests: true, stripReminders: true, checkDesc: false, ahead: 5,
       copyTasks: true, copyOoo: true, copyFocus: true, copyWorkloc: true, ...await chrome.storage.sync.get(null) };
-    for (const k of ['dryRun', 'limit', 'slow', 'ahead']) if (k in e.data) cfg[k] = e.data[k];
+    for (const k of ['dryRun', 'limit', 'slow', 'ahead', 'checkDesc']) if (k in e.data) cfg[k] = e.data[k];
     cfg.verbose = false;
     console.info(`[CopyCal] testmodus: start (proefdraai=${cfg.dryRun}, limiet=${cfg.limit})`);
     startRun(cfg);
