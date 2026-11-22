@@ -54,28 +54,34 @@
   const label = el => norm(el.getAttribute('aria-label') || el.innerText);
   const visible = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
 
-  // Badge bottom-left, only while running: progress and the emergency brake. Hidden when idle.
+  // Badge bottom-left, only while running: progress, the time left and the emergency brake. Hidden when idle.
+  // A '{eta}' in the state becomes "(~ 123 sec)", counting down; digits have a fixed width so it doesn't jump.
   document.getElementById('copycal-badge')?.remove();
   const badge = document.createElement('div');
   badge.id = 'copycal-badge';
-  badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483647;pointer-events:none;' +
-    'font:11px system-ui,sans-serif;padding:2px 6px;border-radius:8px;background:#444;color:#fff;opacity:.55';
-  const setBadge = state => {
-    badge.style.display = state ? '' : 'none';
-    badge.textContent = state ? `⏹ CopyCal · ${state}` : '';
-    badge.title = state ? 'Klik of druk op Esc om te stoppen' : '';
-    badge.style.pointerEvents = state ? 'auto' : 'none';
-    badge.style.cursor = state ? 'pointer' : '';
-    badge.style.background = state ? '#202124' : '#444';
-    badge.style.border = state ? '1px solid #f28b82' : '0';
-    badge.style.opacity = state ? '.95' : '.55';
-    badge.style.fontSize = state ? '13px' : '11px';
-    badge.style.padding = state ? '4px 10px' : '2px 6px';
-    badge.style.maxWidth = '420px';
-    badge.style.overflow = 'hidden';
-    badge.style.textOverflow = 'ellipsis';
-    badge.style.whiteSpace = 'nowrap';
+  badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483647;display:none;cursor:pointer;max-width:460px;' +
+    'font:13px system-ui,sans-serif;font-variant-numeric:tabular-nums;padding:4px 10px;border-radius:8px;' +
+    'background:#202124;color:#fff;border:1px solid #f28b82;opacity:.95';
+  const badgeMain = Object.assign(document.createElement('div'), { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap' });
+  const badgeHint = Object.assign(document.createElement('div'), { style: 'font-size:11px;color:#9aa0a6', textContent: 'Druk op Esc (of klik hier) om te stoppen' });
+  badge.append(badgeMain, badgeHint);
+  let badgeState = '';
+  let etaEnd = null;
+  const etaText = () => {
+    if (!etaEnd) return '';
+    const left = Math.ceil((etaEnd - Date.now()) / 1000);
+    return left > 0 ? `(~ ${String(left).padStart(3, '\u2007')} sec)` : '(nog even)';
   };
+  const renderBadge = () => {
+    badgeMain.textContent = `⏹ CopyCal · ${badgeState.replace('{eta}', etaText())}`.replace(/ {2,}/g, ' ').replace(/· · /g, '· ');
+  };
+  const setBadge = state => {
+    badgeState = state;
+    if (!state) etaEnd = null;
+    badge.style.display = state ? '' : 'none';
+    renderBadge();
+  };
+  setInterval(() => { if (badgeState) renderBadge(); }, 1000);
   setBadge('');
   document.body.appendChild(badge);
 
@@ -460,20 +466,28 @@
     index: {},
     checked: {},
     foreign: {},
+    timing: {},
     async load() {
-      const s = await chrome.storage.local.get({ index: {}, checked: {}, foreign: {} });
+      const s = await chrome.storage.local.get({ index: {}, checked: {}, foreign: {}, timing: {} });
       this.index = s.index;
       this.checked = s.checked;
       this.foreign = s.foreign;
+      this.timing = s.timing;
     },
     async save() {
       const now = Date.now();
       for (const [k, v] of Object.entries(this.index)) if (now - v.t > 180 * DAY) delete this.index[k];
       for (const [k, t] of Object.entries(this.checked)) if (now - t > 30 * DAY) delete this.checked[k];
       for (const [k, t] of Object.entries(this.foreign)) if (now - t > 180 * DAY) delete this.foreign[k];
-      await chrome.storage.local.set({ index: this.index, checked: this.checked, foreign: this.foreign });
+      await chrome.storage.local.set({ index: this.index, checked: this.checked, foreign: this.foreign, timing: this.timing });
     },
   };
+
+  // Time estimate: seconds per kind of work, measured on this computer (a moving average, so a slow day counts
+  // without taking over), with a starting guess. The estimate adds 25%: rather too long than too short.
+  const TIMING0 = { copy: 10, replace: 15, move: 10, gone: 8, update: 8, period: 30 };
+  const avgS = k => store.timing[k] ?? TIMING0[k];
+  const measure = (k, ms) => { store.timing[k] = store.timing[k] == null ? ms / 1000 : 0.7 * store.timing[k] + 0.3 * ms / 1000; };
   const remember = (item, copyId) => {
     if (copyId) store.index[markerOf(item.id)] = { fp: fingerprintOf(item.desc), copy: copyId, src: srcIdOf(item.id), ms: true, t: Date.now() };
   };
@@ -1210,11 +1224,15 @@
     try {
       for (let p = 0; p < periods; p++) {
         if (cfg.limit > 0 && total.toDo >= cfg.limit) { log(`Limiet van ${cfg.limit} bereikt, verdere periodes overgeslagen.`); break; }
+        const tp = Date.now();
+        etaEnd = tp + 1250 * avgS('period') * (periods - p);
         if (p) { await shiftPeriod(1); moved++; }
         if (stopRequested) break;
         if (periods > 1) log(`📅 Periode ${p + 1}/${periods}: ${periodName()}`);
         const r = await runPeriod({ ...cfg, limit: cfg.limit > 0 ? cfg.limit - total.toDo : 0 }, `${p + 1}/${periods}`);
         ran++;
+        // Only real runs: a dry run's period is shorter and would make the estimate too optimistic.
+        if (!cfg.dryRun && !r.error && !r.hidden && !stopRequested) measure('period', Date.now() - tp);
         for (const k in total) total[k] += r[k] || 0;
         for (const d of r.checkedDays || []) store.checked[d] = Date.now();
         await store.save();
@@ -1272,7 +1290,13 @@
   // Scan and copy the period in view. Returns counts for the summary.
   async function runPeriod(cfg, tag) {
     // Badge prefix when the run spans several periods: "periode 2 van 4 · ".
-    const periodTag = tag === '1/1' ? '' : `periode ${tag.replace('/', ' van ')} · `;
+    const periodTag = tag === '1/1' ? '{eta} · ' : `periode ${tag.replace('/', ' van ')} {eta} · `;
+    // Countdown once the work is known: what's left here, plus the average period for the periods still to come.
+    const [pi, pn] = tag.split('/').map(Number);
+    const workOf = i => ({ move: 'move', replace: 'replace', gone: 'gone', update: 'update' })[i.cal] || 'copy';
+    const plan = rest => {
+      etaEnd = Date.now() + 1250 * (rest.reduce((t, i) => t + avgS(workOf(i)) + cfg.delay / 1000, 0) + avgS('period') * (pn - pi));
+    };
     home = { title: document.title, name: periodName(), path: periodPath() };
     // "+3 more" hides events (crowded all-day row): they would be skipped, and hidden copies
     // in the destination would get copied twice.
@@ -1559,15 +1583,19 @@
     let failed = 0;
     let uncopyable = 0;
     let halted = false;
+    plan(todo);
     for (const [n, item] of todo.entries()) {
       if (stopRequested) { log('⏹️ Gestopt'); halted = true; break; }
       setBadge(`${periodTag}${n + 1}/${todo.length} · ${item.copyTitle || item.title}`);
+      const t1 = Date.now();
+      const took = k => { measure(k, Date.now() - t1); plan(todo.slice(n + 1)); };
       const first = item === todo[0];
       try {
         await backToPeriod();
         if (item.cal === 'gone') {
           await markGone(item);
           marked++;
+          took('gone');
           log(`🗑️ ${item.title}: copy gemarkeerd met "${GONE.trim()}"`);
           continue;
         }
@@ -1583,6 +1611,7 @@
           }
           if (item.orphanHome) await backToPeriod(true);
           moved++;
+          took(replaced ? 'replace' : 'move');
           log(replaced ? `📝 ${item.copyTitle || item.title} · ${item.when}: copy vervangen`
             : `🔀 ${item.copyTitle || item.title}: copy bijgewerkt naar ${item.when}`);
           continue;
@@ -1590,6 +1619,7 @@
         if (item.cal === 'update') {
           await updateLocation(item);
           updated++;
+          took('update');
           log(`📍 ${item.title} · ${item.when}: locatie "${item.loc || '-'}"`);
           continue;
         }
@@ -1598,6 +1628,7 @@
         // A fresh copy carries the current fingerprint: its day needn't be checked next run (see below).
         if (chips.get(item.id)?.date) freshDays.add(chips.get(item.id).date);
         done++;
+        took('copy');
         log(`✅ ${item.title} · ${item.when}`);
       } catch (e) {
         if (e instanceof NotInMenu && !first) {
