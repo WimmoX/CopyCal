@@ -1553,6 +1553,7 @@
     let updated = 0;
     let moved = 0;
     let marked = 0;
+    const freshDays = new Set();
     let failed = 0;
     let uncopyable = 0;
     let halted = false;
@@ -1592,6 +1593,8 @@
         }
         remember(item, await (item.kind ? copyAsNew : copyEvent)(item, cfg, destId));
         destKeys.add(item.key);
+        // A fresh copy carries the current fingerprint: its day needn't be checked next run (see below).
+        if (chips.get(item.id)?.date) freshDays.add(chips.get(item.id).date);
         done++;
         log(`✅ ${item.title} · ${item.when}`);
       } catch (e) {
@@ -1612,7 +1615,9 @@
     log(`Klaar: ${done} gekopieerd${updated ? `, ${updated} locatie(s) bijgewerkt` : ''}${moved ? `, ${moved} copie(s) bijgewerkt` : ''}${marked ? `, ${marked} gemarkeerd als verwijderd` : ''} (${todo.length} te doen).`);
     return { done, updated, moved, marked, gone: todo.filter(i => i.cal === 'gone').length, toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, moves: todo.filter(i => i.cal === 'move' || i.cal === 'replace').length, newOnes: todo.filter(i => i.kind).length,
       alreadyCopied, excluded: count('excluded'), changed: changed.length, uncopyable, failed, error: halted && !stopRequested,
-      checkedDays: halted || stopRequested ? [] : [...checkedDays] };
+      // Days with fresh copies count as checked, unless they already have a date: then older copies there are
+      // still due on their own schedule.
+      checkedDays: halted || stopRequested ? [] : [...checkedDays, ...[...freshDays].filter(d => !store.checked[d])] };
   }
 
   // Calendar names from the sidebar checkboxes ("My calendars" / "Mijn agenda's" etc.).
