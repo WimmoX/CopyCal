@@ -147,6 +147,29 @@
 
   const chipById = id => [...document.querySelectorAll(`[data-eventid="${CSS.escape(id)}"]`)].find(visible);
 
+  // The source's own event id (first part of data-eventid). It goes into the copy's marker line, so any
+  // browser can reopen the original after it moved out of view. Not for tasks and working locations.
+  function srcIdOf(eventId) {
+    if (/^(_WL_|tasks_|ttb_)/.test(eventId)) return null;
+    try {
+      const id = atob(eventId.replace(/-/g, '+').replace(/_/g, '/')).split(' ')[0];
+      return /^[a-z0-9_]+$/i.test(id) ? id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Short or long dates from the editor or a chip: "30 nov 2026", "3 december 2026", "Nov 30, 2026".
+  const MONTH_START = ['jan', 'feb', 'm(?:rt|ar|aa)', 'apr', 'm(?:ei|ay)', 'jun', 'jul', 'aug', 'sep', 'o(?:kt|ct)', 'nov', 'dec'];
+  function parseDate(s) {
+    const y = s.match(/\b(\d{4})\b/)?.[1];
+    const d = s.replace(/\b\d{4}\b/, '').match(/\b(\d{1,2})\b/)?.[1];
+    const m = MONTH_START.findIndex(p => new RegExp(`\\b${p}`, 'i').test(s));
+    return y && d && m >= 0 ? new Date(+y, m, +d) : null;
+  }
+  // Calendar's data-datekey: ((year - 1970) << 9) | (month << 5) | day.
+  const dateKeyOf = date => (date ? ((date.getFullYear() - 1970) << 9) | ((date.getMonth() + 1) << 5) | date.getDate() : null);
+
   // data-eventid looks like base64("<eventId> <calendarId>"); returns the calendar part, or null if it isn't.
   function calIdOf(eventId) {
     // Working locations: "_WL_<start>__<end>__<base64 calendar id>__<id>".
@@ -429,26 +452,30 @@
   }
 
   // Local memory (chrome.storage.local, this browser only, no event content): per original (by marker) the
-  // description fingerprint and copy id, so a description check needn't open the copy; and per day when the
-  // descriptions were last checked.
+  // description fingerprint, copy id and source id (src; ms: the copy's marker line carries it), so a
+  // description check needn't open the copy; per day when the descriptions were last checked; and
+  // destination events without a marker (foreign), so they aren't opened on every run.
   const DAY = 864e5;
   const store = {
     index: {},
     checked: {},
+    foreign: {},
     async load() {
-      const s = await chrome.storage.local.get({ index: {}, checked: {} });
+      const s = await chrome.storage.local.get({ index: {}, checked: {}, foreign: {} });
       this.index = s.index;
       this.checked = s.checked;
+      this.foreign = s.foreign;
     },
     async save() {
       const now = Date.now();
       for (const [k, v] of Object.entries(this.index)) if (now - v.t > 180 * DAY) delete this.index[k];
       for (const [k, t] of Object.entries(this.checked)) if (now - t > 30 * DAY) delete this.checked[k];
-      await chrome.storage.local.set({ index: this.index, checked: this.checked });
+      for (const [k, t] of Object.entries(this.foreign)) if (now - t > 180 * DAY) delete this.foreign[k];
+      await chrome.storage.local.set({ index: this.index, checked: this.checked, foreign: this.foreign });
     },
   };
   const remember = (item, copyId) => {
-    if (copyId) store.index[markerOf(item.id)] = { fp: fingerprintOf(item.desc), copy: copyId, t: Date.now() };
+    if (copyId) store.index[markerOf(item.id)] = { fp: fingerprintOf(item.desc), copy: copyId, src: srcIdOf(item.id), ms: true, t: Date.now() };
   };
 
   // One search word per source event (hash of its data-eventid, which survives moving it), so a later run
@@ -465,8 +492,9 @@
     return 'copycal' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
   }
 
-  // Marker line in a copy: "copycal<id hash> d<description hash>".
-  const MARKER_LINE = /^copycal[a-z0-9]+(?: d([a-z0-9]+))?$/i;
+  // Marker line in a copy: "copycal<id hash> d<description hash> s<source event id>".
+  const MARKER_LINE = /^copycal[a-z0-9]+(?: d([a-z0-9]+))?(?: s([a-z0-9_]+))?$/i;
+  const markerLineOf = desc => (desc || '').split('\n').map(l => l.match(MARKER_LINE)).find(Boolean) || null;
   // Fingerprint of the original's description (popup text, without a marker line), to notice it changed later.
   const fingerprintOf = desc => 'd' + markerOf((desc || '').split('\n').filter(l => !MARKER_LINE.test(l)).join('\n')).slice(7);
 
@@ -501,7 +529,8 @@
       const sel = getSelection();
       sel.removeAllRanges();
       sel.addRange(range);
-      const line = `${marker} ${fingerprintOf(item.desc)}`;
+      const src = srcIdOf(item.id);
+      const line = `${marker} ${fingerprintOf(item.desc)}${src ? ` s${src}` : ''}`;
       // Always an empty line above it.
       document.execCommand('insertText', false, `${cut ? '…' : ''}${norm(desc.innerText) ? '\n\n' : '\n'}${line}`);
       if (cut) log(`  ✂️ beschrijving ingekort tot ${MAX_DESC} tekens (Google kapt lange beschrijvingen af)`);
@@ -624,7 +653,8 @@
   // into the copy stay. The description is left alone.
   // Returns true when the copy was replaced instead (the description changed as well).
   async function updateCopy(item, cfg, destId) {
-    const start = startFromWhen(item.when);
+    // An original found outside the run carries its start, read in its own day view (the right year).
+    const start = item.start || startFromWhen(item.when);
     if (!start) throw new Error(`datum onbekend ("${item.when}"), overgeslagen`);
     const d = await openCopy(item.hit);
     if (!d) throw new Error('copy kon niet geopend worden');
@@ -693,6 +723,83 @@
     }
     await backToPeriod(true);
     return true;
+  }
+
+  const GONE = '(verwijderd) ';
+  const NOT_OPEN = /(kan de gevraagde afspraak niet openen|could ?n[o']t open the requested event)/i;
+  const notices = () => [...document.querySelectorAll('[role="alert"], [aria-live]')].map(a => a.innerText).join(' ');
+
+  // Switch the page like a period: a reload would end the run.
+  function goPath(path) {
+    history.pushState({}, '', path);
+    window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+  }
+
+  // An original that moved out of view: Calendar's editor URL opens it by id from anywhere, only to read its
+  // date; nothing is typed there. Then its day view, where its popup gives title, time and description like any
+  // other original. Returns { item, home } when found, 'gone' when Calendar can't open it, null when unclear.
+  // Call backToPeriod() afterwards.
+  async function findOriginal(src, cfg) {
+    const base = location.pathname.replace(/\/r\/.*$/, '');
+    const source = cfg.source.toLowerCase();
+    const raw = btoa(`${src} ${cfg.source}`).replace(/=+$/, '');
+    let state = null;
+    // data-eventid has shown no padding and no +/ so far; try the other base64 alphabet before calling it gone.
+    for (const eid of new Set([raw.replace(/\+/g, '-').replace(/\//g, '_'), raw])) {
+      await waitFor(() => !NOT_OPEN.test(notices()), 10000); // an earlier notice still showing
+      goPath(`${base}/r/eventedit/${eid}`);
+      state = await waitFor(() => (field(FIELD.title) && field(FIELD.startDate)?.value ? 'open'
+        : NOT_OPEN.test(notices()) ? 'gone' : null), 10000);
+      if (state === 'open') break;
+      history.back();
+      await sleep(500);
+      if (state !== 'gone') return null;
+    }
+    if (state !== 'open') return state;
+    await sleep(500);
+    const date = parseDate(field(FIELD.startDate).value);
+    history.back();
+    if (!(await waitFor(() => !field(FIELD.title), 5000))) {
+      throw new Fatal('Editor van het origineel sluit niet. Sluit hem zonder op te slaan. Gestopt.');
+    }
+    if (!date) { log('  datum van het origineel niet te lezen'); return null; }
+    goPath(`${base}/r/day/${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`);
+    const chip = await waitFor(() => [...document.querySelectorAll('[data-eventid]')].find(el => visible(el)
+      && srcIdOf(el.getAttribute('data-eventid')) === src && calIdOf(el.getAttribute('data-eventid')) === source), 8000);
+    if (!chip) { log(`  origineel niet in de dagweergave van ${date.toLocaleDateString()} (geweigerd en verborgen?)`); return null; }
+    await sleep(800);
+    const id = chip.getAttribute('data-eventid');
+    const c = chipInfo(id);
+    const d = await openBubble(id);
+    if (!d) return null;
+    const { isDest, ...info } = readBubble(d, cfg);
+    await closeBubble();
+    const item = { id, calId: source, cal: 'source', chip: c.parts.join(', '), loc: c.loc, ...info, start: startFromWhen(info.when) };
+    if ((item.kind = kindOf(item))) item.copyTitle = copyTitleOf(item);
+    return { item, home: { title: document.title, name: periodName(), path: location.pathname } };
+  }
+
+  // The original is gone: mark the copy in its title, never delete it.
+  async function markGone(item) {
+    const d = await openBubble(item.id);
+    if (!d) throw new Error('copy kon niet geopend worden');
+    const edit = findIn(d, RE.edit);
+    if (!edit) throw new Error('knop "Bewerken" niet gevonden');
+    await step(edit, 'bewerken');
+    if (!(await waitFor(() => field(FIELD.title), 6000))) throw new Fatal('Editor opent niet.');
+    log('  editor geopend');
+    const title = GONE + field(FIELD.title).value;
+    await typeInto(field(FIELD.title), title, 'titel', false);
+    if (field(FIELD.title)?.value !== title) throw new Fatal('Titel niet aangepast. Niet opgeslagen; sluit de editor zonder opslaan.');
+    if (slow) await sleep(3000);
+    if (stopRequested) throw new Fatal('Gestopt vóór opslaan; de editor staat nog open, sluit hem zonder op te slaan.');
+    await step(findIn(document, RE.save), 'opslaan');
+    if (!(await confirmSave())) throw new Fatal('Na opslaan een onbekende melding, of de editor sluit niet. Gestopt.');
+    await closeBubble();
+    await backToPeriod(true);
+    if (!(await waitFor(() => norm(chipById(item.id)?.innerText).includes(GONE.trim()), 15000))) {
+      log('  ⚠️ opgeslagen, maar de nieuwe titel staat (nog) niet op het blokje');
+    }
   }
 
   // "Copy to" on a series instance opens the editor at 1 Jan 1970 with the series' recurrence.
@@ -1029,7 +1136,7 @@
       return;
     }
 
-    const total = { done: 0, updated: 0, moved: 0, toDo: 0, updates: 0, moves: 0, newOnes: 0, alreadyCopied: 0, excluded: 0, changed: 0, uncopyable: 0, failed: 0 };
+    const total = { done: 0, updated: 0, moved: 0, marked: 0, gone: 0, toDo: 0, updates: 0, moves: 0, newOnes: 0, alreadyCopied: 0, excluded: 0, changed: 0, uncopyable: 0, failed: 0 };
     const hidden = [];
     let error = false;
     let moved = 0;
@@ -1067,10 +1174,11 @@
     ];
     if (cfg.dryRun) {
       showSummary(stopRequested ? '⏹️ CopyCal gestopt' : '🔍 Proefdraai klaar', [
-        `➜ Te kopiëren: ${total.toDo - total.updates - total.moves}${total.newOnes ? ` (waarvan ${total.newOnes} als nieuwe afspraak)` : ''}`,
+        `➜ Te kopiëren: ${total.toDo - total.updates - total.moves - total.gone}${total.newOnes ? ` (waarvan ${total.newOnes} als nieuwe afspraak)` : ''}`,
         `⏭️ Al gekopieerd: ${total.alreadyCopied}`,
         ...(total.updates ? [`📍 Locatie bij te werken: ${total.updates}`] : []),
         ...(total.moves ? [`🔀 Copy bij te werken: ${total.moves}`] : []),
+        ...(total.gone ? [`🗑️ Origineel verwijderd, te markeren: ${total.gone}`] : []),
         `🚫 Uitgesloten: ${total.excluded}`,
         ...(total.changed > total.moves ? [`🔀 Verplaatst/gewijzigd (zelf aanpassen): ${total.changed - total.moves}`] : []),
         ...lines,
@@ -1083,7 +1191,8 @@
     showSummary(title, [
       ...(total.updated ? [`📍 Locatie bijgewerkt: ${total.updated}`] : []),
       ...(total.moves ? [`🔀 Copy bijgewerkt: ${total.moved}/${total.moves}`] : []),
-      `✅ Gekopieerd: ${total.done}/${total.toDo - total.updates - total.moves}${total.newOnes ? ` (waarvan ${total.newOnes} als nieuwe afspraak)` : ''}`,
+      ...(total.gone ? [`🗑️ Gemarkeerd als verwijderd: ${total.marked}/${total.gone}`] : []),
+      `✅ Gekopieerd: ${total.done}/${total.toDo - total.updates - total.moves - total.gone}${total.newOnes ? ` (waarvan ${total.newOnes} als nieuwe afspraak)` : ''}`,
       `⏭️ Al gekopieerd: ${total.alreadyCopied}`,
       `🚫 Uitgesloten: ${total.excluded}`,
       ...(total.changed > total.moves ? [`🔀 Verplaatst/gewijzigd (zelf aanpassen): ${total.changed - total.moves}`] : []),
@@ -1129,6 +1238,7 @@
     let preCopied = 0;
     let noPrint = 0;
     const descChanged = [];
+    const pairedCopies = new Set();
     const checkedDays = new Set();
     const items = [];
     for (const [n, id] of ids.entries()) {
@@ -1147,6 +1257,13 @@
       const copyId = quick && calId === srcId && chipCopied(c, destSigs);
       if (copyId) {
         preCopied++;
+        pairedCopies.add(copyId);
+        // Fill the local index from what's in view (no popup needed), so every browser learns the source ids.
+        const sid = srcIdOf(id);
+        const known0 = store.index[markerOf(id)];
+        if (sid && (known0?.copy !== copyId || known0.src !== sid)) {
+          store.index[markerOf(id)] = known0?.copy === copyId ? { ...known0, src: sid, t: Date.now() } : { copy: copyId, src: sid, t: Date.now() };
+        }
         // Description check: always, or per day once every 7 days. The copy's fingerprint comes from the
         // local index when it knows this copy; otherwise from the copy's own marker line.
         if (cfg.descMode === 'always' || (cfg.descMode === 'weekly' && Date.now() - (store.checked[c.date] || 0) > 7 * DAY)) {
@@ -1156,22 +1273,26 @@
           const srcDesc = info.desc;
           await closeBubble();
           const known = store.index[markerOf(id)];
-          let print = known?.copy === copyId ? known.fp : null;
+          // The index spares opening the copy only when it knows the copy's marker line carries the source id.
+          let print = known?.copy === copyId && (known.ms || !sid) ? known.fp : null;
+          let noSrc = false;
           let cp = true;
           if (src && !print) {
             cp = await openBubble(copyId);
-            const m = cp && readBubble(cp, cfg).desc.split('\n').find(l => MARKER_LINE.test(l))?.match(MARKER_LINE);
+            const m = cp && markerLineOf(readBubble(cp, cfg).desc);
             await closeBubble();
             if (m?.[1]) {
               print = 'd' + m[1];
-              store.index[markerOf(id)] = { fp: print, copy: copyId, t: Date.now() };
+              noSrc = !!sid && !m[2];
+              store.index[markerOf(id)] = { fp: print, copy: copyId, src: sid, ms: !!m[2], t: Date.now() };
             }
           }
           if (!src || !cp) log(`⚠️ ${c.title}: beschrijving niet te vergelijken (popup opent niet)`);
-          else if (!print && !cfg.updateMoved) noPrint++;
-          // No fingerprint (copy from before 0.30) counts as changed, so old copies get replaced once.
-          else if (!print || print !== fingerprintOf(srcDesc)) {
-            const it = { id, calId, cal: 'source', chip: c.parts.join(', '), loc: c.loc, ...info, descOnly: true, noPrint: !print,
+          else if ((!print || noSrc) && !cfg.updateMoved) noPrint++;
+          // No fingerprint (copy from before 0.30) or no source id (before 0.34) counts as changed,
+          // so old copies get replaced once.
+          else if (!print || noSrc || print !== fingerprintOf(srcDesc)) {
+            const it = { id, calId, cal: 'source', chip: c.parts.join(', '), loc: c.loc, ...info, descOnly: true, noPrint: !print || noSrc,
               hits: [{ id: copyId, key: null, text: c.slot.replace('|', ' ') }] };
             if ((it.kind = kindOf(it))) it.copyTitle = copyTitleOf(it);
             descChanged.push(it);
@@ -1233,10 +1354,10 @@
     if (checkedDays.size) log(`🔎 Beschrijvingen gecontroleerd voor ${checkedDays.size} dag(en)${cfg.descMode === 'weekly' ? ' (langer dan 7 dagen niet gedaan)' : ''}`);
     if (descChanged.length || noPrint) {
       for (const c of descChanged) {
-        log(c.noPrint ? `🏷️ ${c.copyTitle || c.title} · ${c.when}: copy zonder vingerafdruk, wordt vervangen.`
+        log(c.noPrint ? `🏷️ ${c.copyTitle || c.title} · ${c.when}: copy zonder vingerafdruk of bron-ID, wordt vervangen.`
           : `📝 ${c.copyTitle || c.title} · ${c.when}: beschrijving van het origineel is gewijzigd${cfg.updateMoved ? '' : ', pas de copy zelf aan'}.`);
       }
-      if (noPrint) log(`ℹ️ ${noPrint} copie(s) zonder vingerafdruk (gemaakt vóór 0.30), beschrijving niet vergeleken.`);
+      if (noPrint) log(`ℹ️ ${noPrint} copie(s) zonder vingerafdruk of bron-ID (oudere versie), niet vervangen.`);
     }
     if (todo.length && destId && home.path) {
       for (const [n, i] of todo.entries()) {
@@ -1266,6 +1387,50 @@
         if (fix) todo.push({ ...c, cal: 'move', hit: c.hits[0] });
       }
     } else if (todo.length) log('⚠️ Niet gezocht naar verplaatste copies (doel-ID of periode onbekend).');
+    // Copies in view whose original isn't (moved out of view, or deleted): look the original up by the source id
+    // from the index or the copy's marker line. Found: the copy is updated now, wherever the original went.
+    // Calendar can't open it: "(verwijderd) " goes in front of the copy's title; a copy is never deleted for this.
+    if (quick && destId && home.path && !stopRequested) {
+      const paired = new Set([...pairedCopies, ...changed.flatMap(c => c.hits.map(h => h.id))]);
+      const srcKeys = new Set(sources.map(i => i.key));
+      for (const i of items) if (i.cal === 'dest' && srcKeys.has(i.key)) paired.add(i.id);
+      const inView = new Set(ids.filter(x => calOf(x) === srcId).map(srcIdOf).filter(Boolean));
+      const lonely = destLater.filter(id => !paired.has(id) && !store.foreign[id] && !norm(chipById(id)?.innerText).includes(GONE.trim()));
+      for (const [n, id] of lonely.entries()) {
+        if (stopRequested) break;
+        setBadge(`${tag === '1/1' ? '' : `${tag} · `}originelen zoeken ${n + 1}/${lonely.length}`);
+        const c = chips.get(id);
+        const title = c.parts[1] || c.title;
+        const slot = c.slot.replace('|', ' ');
+        let src = Object.values(store.index).find(v => v.copy === id && v.src)?.src;
+        if (!src) {
+          const d = await openBubble(id);
+          const m = d && markerLineOf(readBubble(d, cfg).desc);
+          await closeBubble();
+          if (!d) continue;
+          if (!m) { store.foreign[id] = Date.now(); continue; }
+          // Tasks and working locations have no source id to look up.
+          if (!m[2] && !Object.values(KINDS).some(k => title.toLowerCase().startsWith(k.prefix.toLowerCase()))) {
+            log(`ℹ️ ${title} · ${slot}: origineel niet in beeld; oude copy zonder bron-ID, niet op te zoeken.`);
+          }
+          if (!m[2]) continue;
+          src = m[2];
+        }
+        if (inView.has(src)) continue;
+        const found = await findOriginal(src, cfg);
+        await backToPeriod(true);
+        const hit = { id, key: dateKeyOf(parseDate(c.date)), text: slot };
+        if (found === 'gone') {
+          log(`🗑️ ${title} · ${slot}: origineel bestaat niet meer, copy krijgt "${GONE.trim()}" voor de titel.`);
+          todo.push({ id, cal: 'gone', title, when: slot });
+        } else if (found) {
+          const it = { ...found.item, hits: [hit] };
+          changed.push(it);
+          log(`🔀 ${it.copyTitle || it.title} · ${slot}: origineel staat nu op ${it.when}${cfg.updateMoved ? '' : ', pas de copy zelf aan'}.`);
+          if (cfg.updateMoved) todo.push({ ...it, cal: 'move', hit, orphanHome: found.home });
+        } else log(`⚠️ ${title} · ${slot}: origineel niet in beeld en niet op te zoeken, niets gedaan.`);
+      }
+    }
     // A changed description: replace the copy ("Copy to" carries the formatted text along).
     if (cfg.updateMoved) todo.push(...descChanged.map(c => ({ ...c, cal: 'replace', hit: c.hits[0] })));
     todo.push(...updates);
@@ -1292,15 +1457,17 @@
       }
       for (const m of todo.filter(i => i.cal === 'move')) log(`  [🔀 bijwerken] ➜ ${m.copyTitle || m.title}: ${m.hits[0].text} → ${m.when}`);
       for (const m of todo.filter(i => i.cal === 'replace')) log(`  [📝 vervangen] ➜ ${m.copyTitle || m.title} · ${m.when}`);
+      for (const m of todo.filter(i => i.cal === 'gone')) log(`  [🗑️ markeren] ➜ ${m.title} · ${m.when}`);
       for (const u of todo.filter(i => i.cal === 'update')) log(`  [📍 locatie] ➜ ${u.title} · ${u.when}: "${u.oldLoc || '-'}" → "${u.loc || '-'}"`);
       log(`🔍 Zou ${todo.length} event(s) kopiëren of bijwerken (➜). Zet proefdraai uit om het echt te doen.`);
       return { toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, moves: todo.filter(i => i.cal === 'move' || i.cal === 'replace').length, newOnes: todo.filter(i => i.kind).length, alreadyCopied,
-        excluded: count('excluded'), changed: changed.length, checkedDays: [] };
+        gone: todo.filter(i => i.cal === 'gone').length, excluded: count('excluded'), changed: changed.length, checkedDays: [] };
     }
 
     let done = 0;
     let updated = 0;
     let moved = 0;
+    let marked = 0;
     let failed = 0;
     let uncopyable = 0;
     let halted = false;
@@ -1310,8 +1477,23 @@
       const first = item === todo[0];
       try {
         await backToPeriod();
+        if (item.cal === 'gone') {
+          await markGone(item);
+          marked++;
+          log(`🗑️ ${item.title}: copy gemarkeerd met "${GONE.trim()}"`);
+          continue;
+        }
         if (item.cal === 'move' || item.cal === 'replace') {
-          const replaced = item.cal === 'replace' ? await replaceCopy(item, cfg, destId) : await updateCopy(item, cfg, destId);
+          // An original found outside the view: work from its day view, then come back.
+          const back = home;
+          if (item.orphanHome) home = item.orphanHome;
+          let replaced;
+          try {
+            replaced = item.cal === 'replace' ? await replaceCopy(item, cfg, destId) : await updateCopy(item, cfg, destId);
+          } finally {
+            home = back;
+          }
+          if (item.orphanHome) await backToPeriod(true);
           moved++;
           log(replaced ? `📝 ${item.copyTitle || item.title} · ${item.when}: copy vervangen`
             : `🔀 ${item.copyTitle || item.title}: copy bijgewerkt naar ${item.when}`);
@@ -1342,8 +1524,8 @@
       }
       await sleep(cfg.delay);
     }
-    log(`Klaar: ${done} gekopieerd${updated ? `, ${updated} locatie(s) bijgewerkt` : ''}${moved ? `, ${moved} copie(s) bijgewerkt` : ''} (${todo.length} te doen).`);
-    return { done, updated, moved, toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, moves: todo.filter(i => i.cal === 'move' || i.cal === 'replace').length, newOnes: todo.filter(i => i.kind).length,
+    log(`Klaar: ${done} gekopieerd${updated ? `, ${updated} locatie(s) bijgewerkt` : ''}${moved ? `, ${moved} copie(s) bijgewerkt` : ''}${marked ? `, ${marked} gemarkeerd als verwijderd` : ''} (${todo.length} te doen).`);
+    return { done, updated, moved, marked, gone: todo.filter(i => i.cal === 'gone').length, toDo: todo.length, updates: todo.filter(i => i.cal === 'update').length, moves: todo.filter(i => i.cal === 'move' || i.cal === 'replace').length, newOnes: todo.filter(i => i.kind).length,
       alreadyCopied, excluded: count('excluded'), changed: changed.length, uncopyable, failed, error: halted && !stopRequested,
       checkedDays: halted || stopRequested ? [] : [...checkedDays] };
   }
