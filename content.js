@@ -1271,6 +1271,8 @@
 
   // Scan and copy the period in view. Returns counts for the summary.
   async function runPeriod(cfg, tag) {
+    // Badge prefix when the run spans several periods: "periode 2 van 4 · ".
+    const periodTag = tag === '1/1' ? '' : `periode ${tag.replace('/', ' van ')} · `;
     home = { title: document.title, name: periodName(), path: periodPath() };
     // "+3 more" hides events (crowded all-day row): they would be skipped, and hidden copies
     // in the destination would get copied twice.
@@ -1309,7 +1311,7 @@
     const items = [];
     for (const [n, id] of ids.entries()) {
       if (stopRequested) break;
-      setBadge(`${tag === '1/1' ? '' : `${tag} · `}scannen ${n + 1}/${ids.length}`);
+      setBadge(`${periodTag}scannen ${n + 1}/${ids.length}`);
       const calId = calOf(id);
       const skip = !calId || (calId !== srcId && destId && calId !== destId);
       if (skip) skippedUnopened++;
@@ -1435,7 +1437,7 @@
     if (todo.length && destId && home.path) {
       for (const [n, i] of todo.entries()) {
         if (stopRequested) break;
-        setBadge(`${tag === '1/1' ? '' : `${tag} · `}zoeken ${n + 1}/${todo.length}`);
+        setBadge(`${periodTag}zoeken ${n + 1}/${todo.length}`);
         const busy = showBusy(`copy zoeken: ${i.copyTitle || i.title}`);
         let hits;
         try {
@@ -1477,7 +1479,7 @@
       const lonely = destLater.filter(id => !paired.has(id) && !store.foreign[id] && !norm(chipById(id)?.innerText).includes(GONE.trim()));
       for (const [n, id] of lonely.entries()) {
         if (stopRequested) break;
-        setBadge(`${tag === '1/1' ? '' : `${tag} · `}originelen zoeken ${n + 1}/${lonely.length}`);
+        setBadge(`${periodTag}originelen zoeken ${n + 1}/${lonely.length}`);
         const c = chips.get(id);
         const title = c.parts[1] || c.title;
         const slot = c.slot.replace('|', ' ');
@@ -1559,7 +1561,7 @@
     let halted = false;
     for (const [n, item] of todo.entries()) {
       if (stopRequested) { log('⏹️ Gestopt'); halted = true; break; }
-      setBadge(`${n + 1}/${todo.length} · ${item.copyTitle || item.title}`);
+      setBadge(`${periodTag}${n + 1}/${todo.length} · ${item.copyTitle || item.title}`);
       const first = item === todo[0];
       try {
         await backToPeriod();
