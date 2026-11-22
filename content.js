@@ -734,7 +734,52 @@
 
   const GONE = '(verwijderd) ';
   const NOT_OPEN = /(kan de gevraagde afspraak niet openen|could ?n[o']t open the requested event)/i;
-  const notices = () => [...document.querySelectorAll('[role="alert"], [aria-live]')].map(a => a.innerText).join(' ');
+
+  // Close an editor CopyCal only read and never typed in, with its own close button ("discard changes").
+  async function closeEditor() {
+    const x = [...document.querySelectorAll('button, [role="button"]')].find(b => visible(b)
+      && /^(afspraakwijzigingen annuleren|discard changes|cancel event changes)$/i.test(b.getAttribute('aria-label') || ''));
+    if (x) realClick(x);
+    if (!(await waitFor(() => !field(FIELD.title), 4000))) {
+      throw new Fatal('Editor van het origineel sluit niet. Sluit hem zonder op te slaan (kruisje linksboven). Gestopt.');
+    }
+  }
+
+  // Low-key notice while Calendar shows other pages (search, an original's editor or day view), so the run
+  // doesn't look finished: the text and a ring counting the seconds. Returns a function that removes it.
+  function showBusy(text) {
+    document.getElementById('copycal-busy')?.remove();
+    const el = (tag, css, txt) => Object.assign(document.createElement(tag), { style: css, textContent: txt ?? '' });
+    const box = el('div', 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;' +
+      'display:flex;align-items:center;gap:10px;background:#202124;color:#e8eaed;border:1px solid #5f6368;border-radius:20px;' +
+      'box-shadow:0 4px 12px rgba(0,0,0,.4);padding:5px 14px 5px 6px;font:13px system-ui,sans-serif;opacity:.92;max-width:420px');
+    box.id = 'copycal-busy';
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    for (const [k, v] of Object.entries({ width: 26, height: 26, viewBox: '0 0 36 36' })) svg.setAttribute(k, v);
+    const C = 2 * Math.PI * 15;
+    const ring = stroke => {
+      const c = document.createElementNS(ns, 'circle');
+      for (const [k, v] of Object.entries({ cx: 18, cy: 18, r: 15, fill: 'none', stroke, 'stroke-width': 3 })) c.setAttribute(k, v);
+      return c;
+    };
+    const arc = ring('#8ab4f8');
+    arc.style.cssText = `stroke-dasharray:${C};transform:rotate(-90deg);transform-origin:center`;
+    const num = document.createElementNS(ns, 'text');
+    for (const [k, v] of Object.entries({ x: 18, y: 24, 'text-anchor': 'middle', fill: '#e8eaed', 'font-size': 16 })) num.setAttribute(k, v);
+    svg.append(ring('#5f6368'), arc, num);
+    box.append(svg, el('span', 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap', `CopyCal · ${text}`));
+    document.body.appendChild(box);
+    const t0 = Date.now();
+    const draw = () => {
+      const t = (Date.now() - t0) / 1000;
+      arc.style.strokeDashoffset = C * (1 - (t % 1));
+      num.textContent = Math.floor(t) + 1;
+    };
+    draw();
+    const tick = setInterval(draw, 100);
+    return () => { clearInterval(tick); box.remove(); };
+  }
 
   // Switch the page like a period: a reload would end the run.
   function goPath(path) {
@@ -753,22 +798,33 @@
     let state = null;
     // data-eventid has shown no padding and no +/ so far; try the other base64 alphabet before calling it gone.
     for (const eid of new Set([raw.replace(/\+/g, '-').replace(/\//g, '_'), raw])) {
-      await waitFor(() => !NOT_OPEN.test(notices()), 10000); // an earlier notice still showing
+      // Calendar keeps its last notice as hidden text for screen readers, so only a notice set now counts.
+      // An event outside the loaded range can still open after the notice: give it 3 s.
+      let noticeAt = 0;
+      const watch = new MutationObserver(ms => {
+        const hit = ms.some(m => (m.target.nodeType === 1 ? m.target : m.target.parentElement)
+          ?.closest('[role="alert"], [aria-live]')?.innerText.match(NOT_OPEN));
+        if (hit && !noticeAt) noticeAt = Date.now();
+      });
+      watch.observe(document.body, { subtree: true, childList: true, characterData: true });
       goPath(`${base}/r/eventedit/${eid}`);
       state = await waitFor(() => (field(FIELD.title) && field(FIELD.startDate)?.value ? 'open'
-        : NOT_OPEN.test(notices()) ? 'gone' : null), 10000);
+        : noticeAt && Date.now() - noticeAt > 3000 ? 'gone' : null), 15000);
+      watch.disconnect();
       if (state === 'open') break;
       history.back();
-      await sleep(500);
+      // It may still open late: then it isn't gone.
+      if (await waitFor(() => field(FIELD.title), 2000)) {
+        await closeEditor();
+        return null;
+      }
       if (state !== 'gone') return null;
     }
     if (state !== 'open') return state;
     await sleep(500);
     const date = parseDate(field(FIELD.startDate).value);
     history.back();
-    if (!(await waitFor(() => !field(FIELD.title), 5000))) {
-      throw new Fatal('Editor van het origineel sluit niet. Sluit hem zonder op te slaan. Gestopt.');
-    }
+    if (!(await waitFor(() => !field(FIELD.title), 4000))) await closeEditor();
     if (!date) { log('  datum van het origineel niet te lezen'); return null; }
     goPath(`${base}/r/day/${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`);
     const chip = await waitFor(() => [...document.querySelectorAll('[data-eventid]')].find(el => visible(el)
@@ -1370,8 +1426,14 @@
       for (const [n, i] of todo.entries()) {
         if (stopRequested) break;
         setBadge(`${tag === '1/1' ? '' : `${tag} · `}zoeken ${n + 1}/${todo.length}`);
-        let hits = await findByMarker(markerOf(i.id), destId);
-        await backToPeriod(true);
+        const busy = showBusy(`copy zoeken: ${i.copyTitle || i.title}`);
+        let hits;
+        try {
+          hits = await findByMarker(markerOf(i.id), destId);
+          await backToPeriod(true);
+        } finally {
+          busy();
+        }
         if (hits === null) throw new Fatal('Zoekresultaten van Calendar verschijnen niet. Gestopt.');
         // Calendar search lags behind fresh events: also read the marker of same-title copies in view.
         if (!hits.length) {
@@ -1424,8 +1486,14 @@
           src = m[2];
         }
         if (inView.has(src)) continue;
-        const found = await findOriginal(src, cfg);
-        await backToPeriod(true);
+        const busy = showBusy(`origineel zoeken: ${title}`);
+        let found;
+        try {
+          found = await findOriginal(src, cfg);
+          await backToPeriod(true);
+        } finally {
+          busy();
+        }
         const hit = { id, key: dateKeyOf(parseDate(c.date)), text: slot };
         if (found === 'gone') {
           log(`🗑️ ${title} · ${slot}: origineel bestaat niet meer, copy krijgt "${GONE.trim()}" voor de titel.`);
