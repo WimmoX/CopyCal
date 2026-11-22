@@ -494,7 +494,8 @@
 
   // Marker line in a copy: "copycal<id hash> d<description hash> s<source event id>".
   const MARKER_LINE = /^copycal[a-z0-9]+(?: d([a-z0-9]+))?(?: s([a-z0-9_]+))?$/i;
-  const markerLineOf = desc => (desc || '').split('\n').map(l => l.match(MARKER_LINE)).find(Boolean) || null;
+  // The last one: CopyCal puts its own at the bottom; an original copied from a copy can carry another above it.
+  const markerLineOf = desc => (desc || '').split('\n').map(l => l.match(MARKER_LINE)).filter(Boolean).pop() || null;
   // Fingerprint of the original's description (popup text, without a marker line), to notice it changed later.
   const fingerprintOf = desc => 'd' + markerOf((desc || '').split('\n').filter(l => !MARKER_LINE.test(l)).join('\n')).slice(7);
 
@@ -1376,7 +1377,7 @@
         if (!hits.length) {
           for (const id of ids.filter(id => calOf(id) === destId && chips.get(id).title === (i.copyTitle || i.title))) {
             const d = await openBubble(id);
-            const line = d && readBubble(d, cfg).desc.split('\n').find(l => MARKER_LINE.test(l));
+            const line = d && markerLineOf(readBubble(d, cfg).desc)?.[0];
             await closeBubble();
             if (line?.split(' ')[0] === markerOf(i.id)) hits.push({ id, key: null, text: chips.get(id).slot.replace('|', ' ') });
           }
