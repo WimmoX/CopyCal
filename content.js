@@ -492,7 +492,7 @@
     return 'copycal' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
   }
 
-  // Marker line in a copy: "copycal<id hash> d<description hash> s<source event id>".
+  // Marker line in a copy: "CopyCal<id hash> d<description hash> s<source event id>".
   const MARKER_LINE = /^copycal[a-z0-9]+(?: d([a-z0-9]+))?(?: s([a-z0-9_]+))?$/i;
   // The last one: CopyCal puts its own at the bottom; an original copied from a copy can carry another above it.
   const markerLineOf = desc => (desc || '').split('\n').map(l => l.match(MARKER_LINE)).filter(Boolean).pop() || null;
@@ -516,7 +516,10 @@
     const desc = field(FIELD.desc, '[role="textbox"]');
     if (!desc) throw new Fatal('Beschrijvingsveld niet gevonden, marker niet geplaatst. Niet opgeslagen; sluit de editor zonder opslaan.');
     const marker = markerOf(item.id);
-    if (!desc.innerText.includes(marker)) {
+    // Written as "CopyCal…" for the reader; matched without case (older copies have "copycal…", search ignores case).
+    const shown = 'CopyCal' + marker.slice(7);
+    const has = () => desc.innerText.toLowerCase().includes(marker);
+    if (!has()) {
       realClick(desc);
       await sleep(300);
       desc.focus();
@@ -531,20 +534,20 @@
       sel.removeAllRanges();
       sel.addRange(range);
       const src = srcIdOf(item.id);
-      const line = `${marker} ${fingerprintOf(item.desc)}${src ? ` s${src}` : ''}`;
+      const line = `${shown} ${fingerprintOf(item.desc)}${src ? ` s${src}` : ''}`;
       // Always an empty line above it.
       document.execCommand('insertText', false, `${cut ? '…' : ''}${norm(desc.innerText) ? '\n\n' : '\n'}${line}`);
       if (cut) log(`  ✂️ beschrijving ingekort tot ${MAX_DESC} tekens (Google kapt lange beschrijvingen af)`);
       await sleep(200);
     }
-    if (!desc.innerText.includes(marker)) {
+    if (!has()) {
       const active = document.activeElement;
       log(`  beschrijvingsveld: <${desc.tagName.toLowerCase()}> bewerkbaar: ${desc.isContentEditable} · ` +
         `${desc.innerText.length} tekens · focus: ${active === desc ? 'veld' : desc.contains(active) ? 'binnen veld' : `<${active?.tagName.toLowerCase()}> "${label(active || desc).slice(0, 30)}"`} · ` +
         `velden met dit label: ${document.querySelectorAll(FIELD.desc.map(n => `[aria-label="${n}"]`).join(', ')).length}`);
       throw new Fatal('Marker niet in de beschrijving gekomen. Niet opgeslagen; sluit de editor zonder opslaan.');
     }
-    log(`  🏷️ marker: ${marker}`);
+    log(`  🏷️ marker: ${shown}`);
   }
 
   // Tasks, out of office and focus time have no "Copy to": create a new event in the destination with the task's title, time and description.
@@ -1448,7 +1451,7 @@
             const d = await openBubble(id);
             const line = d && markerLineOf(readBubble(d, cfg).desc)?.[0];
             await closeBubble();
-            if (line?.split(' ')[0] === markerOf(i.id)) hits.push({ id, key: null, text: chips.get(id).slot.replace('|', ' ') });
+            if (line?.split(' ')[0].toLowerCase() === markerOf(i.id)) hits.push({ id, key: null, text: chips.get(id).slot.replace('|', ' ') });
           }
         }
         if (hits.length) changed.push({ ...i, hits });
