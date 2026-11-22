@@ -250,11 +250,13 @@
     await waitFor(() => !bubble(), 3000);
   }
 
+  let opened = 0; // popups opened, for the scan estimate
   async function openBubble(id) {
     await whileHidden();
     await closeBubble();
     const chip = chipById(id);
     if (!chip) return null;
+    opened++;
     realClick(chip);
     const d = await waitFor(() => { const b = bubble(); return b && norm(b.innerText) ? b : null; }, 5000);
     // The buttons render before the content; without the heading readBubble would take "Close" as the title.
@@ -485,7 +487,7 @@
   // Time estimate for the period in progress, shown once this run has done its first piece of work: seconds per
   // kind of work, this run's own average first; else the one kept on this computer from earlier runs (moving
   // average); else a starting guess.
-  const TIMING0 = { copy: 10, replace: 15, move: 10, gone: 8, update: 8 };
+  const TIMING0 = { copy: 10, replace: 15, move: 10, gone: 8, update: 8, open: 1.5, search: 4, lookup: 6 };
   let runTimes = {};
   const avgS = k => (runTimes[k] ? runTimes[k].sum / runTimes[k].n : store.timing[k] ?? TIMING0[k]);
   const measure = (k, ms) => {
@@ -1293,13 +1295,20 @@
   async function runPeriod(cfg, tag) {
     // Badge prefix when the run spans several periods: "periode 2 van 4 · ".
     const periodTag = tag === '1/1' ? '{eta} · ' : `periode ${tag.replace('/', ' van ')} {eta} · `;
-    // Countdown for this period once its work is known (not while scanning: then it's unknown).
+    // Countdown for this period: the scan and searches first (estimated from the chips), then the work.
     etaEnd = null;
     const workOf = i => ({ move: 'move', replace: 'replace', gone: 'gone', update: 'update' })[i.cal] || 'copy';
     const plan = rest => {
       etaEnd = rest.length && Object.keys(runTimes).length
         ? Date.now() + 1000 * rest.reduce((t, i) => t + avgS(workOf(i)) + cfg.delay / 1000, 0) : null;
     };
+    // Scanning and searching: shown only when it takes over 10 s (else it would just flash by); once shown it
+    // stays until the work starts.
+    const scanEta = sec => {
+      etaEnd = Object.keys(runTimes).length && (sec > 10 || etaEnd) ? Date.now() + sec * 1000 : null;
+    };
+    // Measures popups opened since `from`, spread over the time they took.
+    const timeOpens = (from, t0) => { for (let k = opened - from; k > 0; k--) measure('open', (Date.now() - t0) / (opened - from)); };
     home = { title: document.title, name: periodName(), path: periodPath() };
     // "+3 more" hides events (crowded all-day row): they would be skipped, and hidden copies
     // in the destination would get copied twice.
@@ -1336,90 +1345,118 @@
     const pairedCopies = new Set();
     const checkedDays = new Set();
     const items = [];
+    // Popups the scan will open per chip, decided from the chips the same way as the loop below (an estimate).
+    const due = c => cfg.descMode === 'always' || (cfg.descMode === 'weekly' && Date.now() - (store.checked[c.date] || 0) > 7 * DAY);
+    const units = ids.map(id => {
+      const calId = calOf(id);
+      const c = chips.get(id);
+      if (!calId || (calId !== srcId && destId && calId !== destId)) return cfg.verbose ? 1 : 0;
+      if (!quick) return 1;
+      if (calId === destId || (c.title && prefixes.some(p => c.title.toLowerCase().startsWith(p)))) return 0;
+      const copyId = chipCopied(c, destSigs);
+      if (copyId) {
+        if (!due(c)) return 0;
+        const known = store.index[markerOf(id)];
+        return known?.copy === copyId && known.fp && (known.ms || !srcIdOf(id)) ? 1 : 2;
+      }
+      const kind = calId === srcId && kindOf({ id, chip: c.parts.join(', ') });
+      return kind && !cfg[KINDS[kind].opt] ? 0 : 1;
+    });
     for (const [n, id] of ids.entries()) {
       if (stopRequested) break;
+      scanEta(units.slice(n).reduce((a, b) => a + b, 0) * avgS('open'));
       setBadge(`${periodTag}scannen ${n + 1}/${ids.length}`);
-      const calId = calOf(id);
-      const skip = !calId || (calId !== srcId && destId && calId !== destId);
-      if (skip) skippedUnopened++;
-      if (skip && !cfg.verbose) continue;
-      const c = chips.get(id);
-      if (quick && calId === destId) { destLater.push(id); continue; }
-      if (quick && calId === srcId && c.title && prefixes.some(p => c.title.toLowerCase().startsWith(p))) {
-        items.push({ id, calId, cal: 'excluded', title: c.title, when: c.slot.replace('|', ' '), pre: true });
-        continue;
-      }
-      const copyId = quick && calId === srcId && chipCopied(c, destSigs);
-      if (copyId) {
-        preCopied++;
-        pairedCopies.add(copyId);
-        // Fill the local index from what's in view (no popup needed), so every browser learns the source ids.
-        const sid = srcIdOf(id);
-        const known0 = store.index[markerOf(id)];
-        if (sid && (known0?.copy !== copyId || known0.src !== sid)) {
-          store.index[markerOf(id)] = known0?.copy === copyId ? { ...known0, src: sid, t: Date.now() } : { copy: copyId, src: sid, t: Date.now() };
+      const o0 = opened;
+      const t0 = Date.now();
+      try {
+        const calId = calOf(id);
+        const skip = !calId || (calId !== srcId && destId && calId !== destId);
+        if (skip) skippedUnopened++;
+        if (skip && !cfg.verbose) continue;
+        const c = chips.get(id);
+        if (quick && calId === destId) { destLater.push(id); continue; }
+        if (quick && calId === srcId && c.title && prefixes.some(p => c.title.toLowerCase().startsWith(p))) {
+          items.push({ id, calId, cal: 'excluded', title: c.title, when: c.slot.replace('|', ' '), pre: true });
+          continue;
         }
-        // Description check: always, or per day once every 7 days. The copy's fingerprint comes from the
-        // local index when it knows this copy; otherwise from the copy's own marker line.
-        if (cfg.descMode === 'always' || (cfg.descMode === 'weekly' && Date.now() - (store.checked[c.date] || 0) > 7 * DAY)) {
-          checkedDays.add(c.date);
-          const src = await openBubble(id);
-          const { isDest, ...info } = src ? readBubble(src, cfg) : {};
-          const srcDesc = info.desc;
-          await closeBubble();
-          const known = store.index[markerOf(id)];
-          // The index spares opening the copy only when it knows the copy's marker line carries the source id.
-          let print = known?.copy === copyId && (known.ms || !sid) ? known.fp : null;
-          let noSrc = false;
-          let cp = true;
-          if (src && !print) {
-            cp = await openBubble(copyId);
-            const m = cp && markerLineOf(readBubble(cp, cfg).desc);
+        const copyId = quick && calId === srcId && chipCopied(c, destSigs);
+        if (copyId) {
+          preCopied++;
+          pairedCopies.add(copyId);
+          // Fill the local index from what's in view (no popup needed), so every browser learns the source ids.
+          const sid = srcIdOf(id);
+          const known0 = store.index[markerOf(id)];
+          if (sid && (known0?.copy !== copyId || known0.src !== sid)) {
+            store.index[markerOf(id)] = known0?.copy === copyId ? { ...known0, src: sid, t: Date.now() } : { copy: copyId, src: sid, t: Date.now() };
+          }
+          // Description check: always, or per day once every 7 days. The copy's fingerprint comes from the
+          // local index when it knows this copy; otherwise from the copy's own marker line.
+          if (cfg.descMode === 'always' || (cfg.descMode === 'weekly' && Date.now() - (store.checked[c.date] || 0) > 7 * DAY)) {
+            checkedDays.add(c.date);
+            const src = await openBubble(id);
+            const { isDest, ...info } = src ? readBubble(src, cfg) : {};
+            const srcDesc = info.desc;
             await closeBubble();
-            if (m?.[1]) {
-              print = 'd' + m[1];
-              noSrc = !!sid && !m[2];
-              store.index[markerOf(id)] = { fp: print, copy: copyId, src: sid, ms: !!m[2], t: Date.now() };
+            const known = store.index[markerOf(id)];
+            // The index spares opening the copy only when it knows the copy's marker line carries the source id.
+            let print = known?.copy === copyId && (known.ms || !sid) ? known.fp : null;
+            let noSrc = false;
+            let cp = true;
+            if (src && !print) {
+              cp = await openBubble(copyId);
+              const m = cp && markerLineOf(readBubble(cp, cfg).desc);
+              await closeBubble();
+              if (m?.[1]) {
+                print = 'd' + m[1];
+                noSrc = !!sid && !m[2];
+                store.index[markerOf(id)] = { fp: print, copy: copyId, src: sid, ms: !!m[2], t: Date.now() };
+              }
+            }
+            if (!src || !cp) log(`⚠️ ${c.title}: beschrijving niet te vergelijken (popup opent niet)`);
+            else if ((!print || noSrc) && !cfg.updateMoved) noPrint++;
+            // No fingerprint (copy from before 0.30) or no source id (before 0.34) counts as changed,
+            // so old copies get replaced once.
+            else if (!print || noSrc || print !== fingerprintOf(srcDesc)) {
+              const it = { id, calId, cal: 'source', chip: c.parts.join(', '), loc: c.loc, ...info, descOnly: true, noPrint: !print || noSrc,
+                hits: [{ id: copyId, key: null, text: c.slot.replace('|', ' ') }] };
+              if ((it.kind = kindOf(it))) it.copyTitle = copyTitleOf(it);
+              descChanged.push(it);
             }
           }
-          if (!src || !cp) log(`⚠️ ${c.title}: beschrijving niet te vergelijken (popup opent niet)`);
-          else if ((!print || noSrc) && !cfg.updateMoved) noPrint++;
-          // No fingerprint (copy from before 0.30) or no source id (before 0.34) counts as changed,
-          // so old copies get replaced once.
-          else if (!print || noSrc || print !== fingerprintOf(srcDesc)) {
-            const it = { id, calId, cal: 'source', chip: c.parts.join(', '), loc: c.loc, ...info, descOnly: true, noPrint: !print || noSrc,
-              hits: [{ id: copyId, key: null, text: c.slot.replace('|', ' ') }] };
-            if ((it.kind = kindOf(it))) it.copyTitle = copyTitleOf(it);
-            descChanged.push(it);
+          // Option A: the location is on the chip, so a changed (or room-only) location is synced to the copy.
+          const old = chips.get(copyId).loc;
+          if (c.loc !== old && !kindOf({ id, chip: c.parts.join(', ') })) {
+            updates.push({ id: copyId, cal: 'update', title: c.title, when: c.slot.replace('|', ' '), loc: c.loc, oldLoc: old });
           }
+          continue;
         }
-        // Option A: the location is on the chip, so a changed (or room-only) location is synced to the copy.
-        const old = chips.get(copyId).loc;
-        if (c.loc !== old && !kindOf({ id, chip: c.parts.join(', ') })) {
-          updates.push({ id: copyId, cal: 'update', title: c.title, when: c.slot.replace('|', ' '), loc: c.loc, oldLoc: old });
+        // A type that is switched off (working location, out of office, …) shows on its chip: no popup needed.
+        const kind = quick && calId === srcId && kindOf({ id, chip: c.parts.join(', ') });
+        if (kind && !cfg[KINDS[kind].opt]) {
+          items.push({ id, calId, cal: kind, kind, title: c.title, copyTitle: copyTitleOf({ kind, title: c.title }), when: c.slot.replace('|', ' '), pre: true });
+          continue;
         }
-        continue;
+        const chip = norm(chipById(id)?.innerText).slice(0, 60);
+        const d = await openBubble(id);
+        if (!d) { log(`⚠️ event kon niet geopend worden, overgeslagen${cfg.verbose ? `: "${chip}" · ${rawIdOf(id)}` : ''}`); continue; }
+        const { isDest, ...info } = readBubble(d, cfg);
+        const cal = calId === srcId ? 'source' : isDest ? 'dest' : 'other';
+        if (cal === 'dest') destId = calId;
+        items.push({ id, calId, cal, chip, skipped: skip, loc: c.loc, ...info });
+        await closeBubble();
+      } finally {
+        timeOpens(o0, t0);
       }
-      // A type that is switched off (working location, out of office, …) shows on its chip: no popup needed.
-      const kind = quick && calId === srcId && kindOf({ id, chip: c.parts.join(', ') });
-      if (kind && !cfg[KINDS[kind].opt]) {
-        items.push({ id, calId, cal: kind, kind, title: c.title, copyTitle: copyTitleOf({ kind, title: c.title }), when: c.slot.replace('|', ' '), pre: true });
-        continue;
-      }
-      const chip = norm(chipById(id)?.innerText).slice(0, 60);
-      const d = await openBubble(id);
-      if (!d) { log(`⚠️ event kon niet geopend worden, overgeslagen${cfg.verbose ? `: "${chip}" · ${rawIdOf(id)}` : ''}`); continue; }
-      const { isDest, ...info } = readBubble(d, cfg);
-      const cal = calId === srcId ? 'source' : isDest ? 'dest' : 'other';
-      if (cal === 'dest') destId = calId;
-      items.push({ id, calId, cal, chip, skipped: skip, loc: c.loc, ...info });
-      await closeBubble();
     }
     // Exact check for what's left: open the destination chips in the same date/time slots.
     const slots = new Set(items.filter(i => i.cal === 'source').map(i => chips.get(i.id).slot));
-    for (const id of destLater.filter(id => slots.has(chips.get(id).slot))) {
+    const sameSlot = destLater.filter(id => slots.has(chips.get(id).slot));
+    for (const [n, id] of sameSlot.entries()) {
       if (stopRequested) break;
+      scanEta((sameSlot.length - n) * avgS('open'));
+      const t0 = Date.now();
       const d = await openBubble(id);
+      measure('open', Date.now() - t0);
       if (!d) continue;
       const { isDest, ...info } = readBubble(d, cfg);
       items.push({ id, calId: destId, cal: 'dest', chip: '', ...info });
@@ -1464,8 +1501,10 @@
     if (todo.length && destId && home.path) {
       for (const [n, i] of todo.entries()) {
         if (stopRequested) break;
+        scanEta((todo.length - n) * avgS('search'));
         setBadge(`${periodTag}zoeken ${n + 1}/${todo.length}`);
         const busy = showBusy(`copy zoeken: ${i.copyTitle || i.title}`);
+        const t0 = Date.now();
         let hits;
         try {
           hits = await findByMarker(markerOf(i.id), destId);
@@ -1473,6 +1512,7 @@
         } finally {
           busy();
         }
+        measure('search', Date.now() - t0);
         if (hits === null) throw new Fatal('Zoekresultaten van Calendar verschijnen niet. Gestopt.');
         // Calendar search lags behind fresh events: also read the marker of same-title copies in view.
         if (!hits.length) {
@@ -1504,8 +1544,14 @@
       for (const i of items) if (i.cal === 'dest' && srcKeys.has(i.key)) paired.add(i.id);
       const inView = new Set(ids.filter(x => calOf(x) === srcId).map(srcIdOf).filter(Boolean));
       const lonely = destLater.filter(id => !paired.has(id) && !store.foreign[id] && !norm(chipById(id)?.innerText).includes(GONE.trim()));
+      // Known source in view: nothing to do; known source elsewhere: a lookup; unknown: open the copy first.
+      const lonelyCost = id => {
+        const src = Object.values(store.index).find(v => v.copy === id && v.src)?.src;
+        return src ? (inView.has(src) ? 0 : avgS('lookup')) : avgS('open');
+      };
       for (const [n, id] of lonely.entries()) {
         if (stopRequested) break;
+        scanEta(lonely.slice(n).reduce((t, x) => t + lonelyCost(x), 0));
         setBadge(`${periodTag}originelen zoeken ${n + 1}/${lonely.length}`);
         const c = chips.get(id);
         const title = c.parts[1] || c.title;
@@ -1526,6 +1572,7 @@
         }
         if (inView.has(src)) continue;
         const busy = showBusy(`origineel zoeken: ${title}`);
+        const t0 = Date.now();
         let found;
         try {
           found = await findOriginal(src, cfg);
@@ -1533,6 +1580,7 @@
         } finally {
           busy();
         }
+        measure('lookup', Date.now() - t0);
         const hit = { id, key: dateKeyOf(parseDate(c.date)), text: slot };
         if (found === 'gone') {
           log(`🗑️ ${title} · ${slot}: origineel bestaat niet meer, copy krijgt "${GONE.trim()}" voor de titel.`);
