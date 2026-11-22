@@ -55,7 +55,7 @@
   const visible = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
 
   // Badge bottom-left, only while running: progress, the time left and the emergency brake. Hidden when idle.
-  // A '{eta}' in the state becomes "(~ 123 sec)", counting down; digits have a fixed width so it doesn't jump.
+  // A '{eta}' in the state becomes "· est. ~ 123 sec", counting down; digits have a fixed width so it doesn't jump.
   document.getElementById('copycal-badge')?.remove();
   const badge = document.createElement('div');
   badge.id = 'copycal-badge';
@@ -70,10 +70,10 @@
   const etaText = () => {
     if (!etaEnd) return '';
     const left = Math.ceil((etaEnd - Date.now()) / 1000);
-    return left > 0 ? `(~ ${String(left).padStart(3, '\u2007')} sec)` : '(nog even)';
+    return left > 0 ? `· est. ~ ${String(left).padStart(3, '\u2007')} sec` : '· bijna klaar';
   };
   const renderBadge = () => {
-    badgeMain.textContent = `⏹ CopyCal · ${badgeState.replace('{eta}', etaText())}`.replace(/ {2,}/g, ' ').replace(/· · /g, '· ');
+    badgeMain.textContent = `⏹ CopyCal · ${badgeState.replace('{eta}', etaText())}`.replace(/ {2,}/g, ' ').replace(/^(⏹ CopyCal) · · /, '$1 · ');
   };
   const setBadge = state => {
     badgeState = state;
@@ -483,8 +483,9 @@
     },
   };
 
-  // Time estimate for the period in progress: seconds per kind of work. This run's own average first; else the one
-  // kept on this computer from earlier runs (moving average); else a starting guess. Plus 25%: rather too long.
+  // Time estimate for the period in progress, shown once this run has done its first piece of work: seconds per
+  // kind of work, this run's own average first; else the one kept on this computer from earlier runs (moving
+  // average); else a starting guess.
   const TIMING0 = { copy: 10, replace: 15, move: 10, gone: 8, update: 8 };
   let runTimes = {};
   const avgS = k => (runTimes[k] ? runTimes[k].sum / runTimes[k].n : store.timing[k] ?? TIMING0[k]);
@@ -1297,7 +1298,8 @@
     etaEnd = null;
     const workOf = i => ({ move: 'move', replace: 'replace', gone: 'gone', update: 'update' })[i.cal] || 'copy';
     const plan = rest => {
-      etaEnd = rest.length ? Date.now() + 1250 * rest.reduce((t, i) => t + avgS(workOf(i)) + cfg.delay / 1000, 0) : null;
+      etaEnd = rest.length && Object.keys(runTimes).length
+        ? Date.now() + 1000 * rest.reduce((t, i) => t + avgS(workOf(i)) + cfg.delay / 1000, 0) : null;
     };
     home = { title: document.title, name: periodName(), path: periodPath() };
     // "+3 more" hides events (crowded all-day row): they would be skipped, and hidden copies
