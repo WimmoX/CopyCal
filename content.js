@@ -55,7 +55,7 @@
   const visible = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
 
   // Badge bottom-left, only while running: progress, the time left and the emergency brake. Hidden when idle.
-  // A '{eta}' in the state becomes "· est. ~ 123 sec", counting down; digits have a fixed width so it doesn't jump.
+  // A '{eta}' in the state becomes "· ~123 sec", counting down (digits have a fixed width).
   document.getElementById('copycal-badge')?.remove();
   const badge = document.createElement('div');
   badge.id = 'copycal-badge';
@@ -69,8 +69,7 @@
   let etaEnd = null;
   const etaText = () => {
     if (!etaEnd) return '';
-    const left = Math.ceil((etaEnd - Date.now()) / 1000);
-    return left > 0 ? `· est. ~ ${String(left).padStart(3, '\u2007')} sec` : '· bijna klaar';
+    return `· ~${Math.max(0, Math.ceil((etaEnd - Date.now()) / 1000))} sec`;
   };
   const renderBadge = () => {
     badgeMain.textContent = `⏹ CopyCal · ${badgeState.replace('{eta}', etaText())}`.replace(/ {2,}/g, ' ').replace(/^(⏹ CopyCal) · · /, '$1 · ');
