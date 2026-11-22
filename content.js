@@ -1368,6 +1368,12 @@
         }
         continue;
       }
+      // A type that is switched off (working location, out of office, …) shows on its chip: no popup needed.
+      const kind = quick && calId === srcId && kindOf({ id, chip: c.parts.join(', ') });
+      if (kind && !cfg[KINDS[kind].opt]) {
+        items.push({ id, calId, cal: kind, kind, title: c.title, copyTitle: copyTitleOf({ kind, title: c.title }), when: c.slot.replace('|', ' '), pre: true });
+        continue;
+      }
       const chip = norm(chipById(id)?.innerText).slice(0, 60);
       const d = await openBubble(id);
       if (!d) { log(`⚠️ event kon niet geopend worden, overgeslagen${cfg.verbose ? `: "${chip}" · ${rawIdOf(id)}` : ''}`); continue; }
@@ -1392,7 +1398,8 @@
       return {};
     }
     log(`${skippedUnopened} overgeslagen zonder openen (andere agenda's) · doel-ID: ${destId || 'nog niet gezien'}`);
-    if (quick) log(`Zonder openen: ${preCopied} al gekopieerd · ${items.filter(i => i.pre).length} uitgesloten · ${destLater.length} in doel`);
+    if (quick) log(`Zonder openen: ${preCopied} al gekopieerd · ${items.filter(i => i.pre && i.cal === 'excluded').length} uitgesloten · ` +
+      `${items.filter(i => i.pre && i.kind).length} niet aangevinkte typen · ${destLater.length} in doel`);
     if (!preCopied && !items.some(i => i.cal === 'source' || i.cal === 'excluded')) log(`⚠️ Geen events van bron "${cfg.source}" in beeld. Is de bronagenda uitgevinkt, of klopt het agenda-ID niet?`);
 
     for (const i of items) {
