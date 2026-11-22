@@ -483,11 +483,16 @@
     },
   };
 
-  // Time estimate: seconds per kind of work, measured on this computer (a moving average, so a slow day counts
-  // without taking over), with a starting guess. The estimate adds 25%: rather too long than too short.
-  const TIMING0 = { copy: 10, replace: 15, move: 10, gone: 8, update: 8, period: 30 };
-  const avgS = k => store.timing[k] ?? TIMING0[k];
-  const measure = (k, ms) => { store.timing[k] = store.timing[k] == null ? ms / 1000 : 0.7 * store.timing[k] + 0.3 * ms / 1000; };
+  // Time estimate for the period in progress: seconds per kind of work. This run's own average first; else the one
+  // kept on this computer from earlier runs (moving average); else a starting guess. Plus 25%: rather too long.
+  const TIMING0 = { copy: 10, replace: 15, move: 10, gone: 8, update: 8 };
+  let runTimes = {};
+  const avgS = k => (runTimes[k] ? runTimes[k].sum / runTimes[k].n : store.timing[k] ?? TIMING0[k]);
+  const measure = (k, ms) => {
+    const t = ms / 1000;
+    runTimes[k] = { sum: (runTimes[k]?.sum || 0) + t, n: (runTimes[k]?.n || 0) + 1 };
+    store.timing[k] = store.timing[k] == null ? t : 0.7 * store.timing[k] + 0.3 * t;
+  };
   const remember = (item, copyId) => {
     if (copyId) store.index[markerOf(item.id)] = { fp: fingerprintOf(item.desc), copy: copyId, src: srcIdOf(item.id), ms: true, t: Date.now() };
   };
@@ -1188,6 +1193,7 @@
     stopRequested = false;
     slow = !!cfg.slow;
     logLines = [];
+    runTimes = {};
     await store.load();
     log(`▶️ CopyCal ${VERSION} start ${cfg.dryRun ? '(proefdraai)' : ''} → doel: "${cfg.dest}"`);
     const on = k => (cfg[k] ? 'aan' : 'uit');
@@ -1224,15 +1230,11 @@
     try {
       for (let p = 0; p < periods; p++) {
         if (cfg.limit > 0 && total.toDo >= cfg.limit) { log(`Limiet van ${cfg.limit} bereikt, verdere periodes overgeslagen.`); break; }
-        const tp = Date.now();
-        etaEnd = tp + 1250 * avgS('period') * (periods - p);
         if (p) { await shiftPeriod(1); moved++; }
         if (stopRequested) break;
         if (periods > 1) log(`📅 Periode ${p + 1}/${periods}: ${periodName()}`);
         const r = await runPeriod({ ...cfg, limit: cfg.limit > 0 ? cfg.limit - total.toDo : 0 }, `${p + 1}/${periods}`);
         ran++;
-        // Only real runs: a dry run's period is shorter and would make the estimate too optimistic.
-        if (!cfg.dryRun && !r.error && !r.hidden && !stopRequested) measure('period', Date.now() - tp);
         for (const k in total) total[k] += r[k] || 0;
         for (const d of r.checkedDays || []) store.checked[d] = Date.now();
         await store.save();
@@ -1291,11 +1293,11 @@
   async function runPeriod(cfg, tag) {
     // Badge prefix when the run spans several periods: "periode 2 van 4 · ".
     const periodTag = tag === '1/1' ? '{eta} · ' : `periode ${tag.replace('/', ' van ')} {eta} · `;
-    // Countdown once the work is known: what's left here, plus the average period for the periods still to come.
-    const [pi, pn] = tag.split('/').map(Number);
+    // Countdown for this period once its work is known (not while scanning: then it's unknown).
+    etaEnd = null;
     const workOf = i => ({ move: 'move', replace: 'replace', gone: 'gone', update: 'update' })[i.cal] || 'copy';
     const plan = rest => {
-      etaEnd = Date.now() + 1250 * (rest.reduce((t, i) => t + avgS(workOf(i)) + cfg.delay / 1000, 0) + avgS('period') * (pn - pi));
+      etaEnd = rest.length ? Date.now() + 1250 * rest.reduce((t, i) => t + avgS(workOf(i)) + cfg.delay / 1000, 0) : null;
     };
     home = { title: document.title, name: periodName(), path: periodPath() };
     // "+3 more" hides events (crowded all-day row): they would be skipped, and hidden copies

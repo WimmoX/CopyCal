@@ -20,7 +20,7 @@ Chrome extension that copies the work events in the current Google Calendar view
    - **Max copies per run**: `0` = no limit.
    - **Periods ahead**: after the period in view, click Calendar's own *next* arrow this many times and run again for each period (default 5); at the end it returns to the start period. The max-copies limit counts over the whole run. A period with hidden events ("+N more") is skipped.
 4. Run with **Dry run** first: it opens every event and lists what would be copied (➜).
-5. Dry run off → Start. Don't touch the tab while it runs. **Esc**, the badge bottom-left (only shown while running; it shows the period, progress and an estimated time left, measured per kind of work on this computer and kept locally, plus 25% margin), or Stop pulls the emergency brake; it never stops halfway through a save.
+5. Dry run off → Start. Don't touch the tab while it runs. **Esc**, the badge bottom-left (only shown while running; it shows the period, progress and the estimated time left in the current period, from this run's own timings per kind of work (else those kept locally from earlier runs), plus 25% margin), or Stop pulls the emergency brake; it never stops halfway through a save.
 6. When the run ends, a summary card shows in Calendar and closes itself after a countdown. **Copy log** puts the full log on the clipboard.
 7. Keep the Calendar window visible: if it is minimised or its tab is in the background, CopyCal pauses until it's visible again.
 
