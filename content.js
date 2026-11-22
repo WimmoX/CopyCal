@@ -651,15 +651,20 @@
 
   // The original was moved, resized or renamed: change the existing copy in its own editor, so notes typed
   // into the copy stay. The description is left alone.
-  // Returns true when the copy was replaced instead (the description changed as well).
+  // Returns true when the copy was replaced instead (the description changed as well, or the copy's marker
+  // line lacks the fingerprint or source id, which editing in place would never add).
   async function updateCopy(item, cfg, destId) {
     // An original found outside the run carries its start, read in its own day view (the right year).
     const start = item.start || startFromWhen(item.when);
     if (!start) throw new Error(`datum onbekend ("${item.when}"), overgeslagen`);
     const d = await openCopy(item.hit);
     if (!d) throw new Error('copy kon niet geopend worden');
-    const print = readBubble(d, cfg).desc.split('\n').find(l => MARKER_LINE.test(l))?.match(MARKER_LINE)[1];
-    if (print && 'd' + print !== fingerprintOf(item.desc)) {
+    const m = markerLineOf(readBubble(d, cfg).desc);
+    if (m && (!m[1] || (srcIdOf(item.id) && !m[2]))) {
+      log('  🏷️ copy zonder vingerafdruk of bron-ID: wordt vervangen');
+      return replaceCopy(item, cfg, destId);
+    }
+    if (m && 'd' + m[1] !== fingerprintOf(item.desc)) {
       log('  📝 ook de beschrijving is gewijzigd: copy wordt vervangen');
       return replaceCopy(item, cfg, destId);
     }
@@ -691,6 +696,7 @@
     if (!(await waitFor(() => { const c = chipById(item.hit.id); return c && (!time || c.innerText.includes(time)); }, 15000))) {
       throw new Fatal('Bijgewerkt, maar de copy staat na 15 s niet op de nieuwe tijd in beeld. Gestopt; kijk waar hij is beland.');
     }
+    if (m) store.index[markerOf(item.id)] = { fp: 'd' + m[1], copy: item.hit.id, src: srcIdOf(item.id), ms: !!m[2], t: Date.now() };
     return false;
   }
 
