@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CopyCal privacybeleid</title>
+<style>
+  :root { --bg:#fff; --fg:#202124; --muted:#5f6368; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#202124; --fg:#e8eaed; --muted:#9aa0a6; } }
+  body { background:var(--bg); color:var(--fg); font:16px/1.6 system-ui,sans-serif; max-width:720px; margin:0 auto; padding:24px 16px }
+  h1 { font-size:26px } h2 { font-size:19px; margin-top:28px } small { color:var(--muted) }
+</style>
+</head>
+<body>
+<h1>Privacybeleid CopyCal</h1>
+<p><small>Laatst bijgewerkt: 28 november 2026</small></p>
+
+<p>CopyCal is een Chrome-extensie die afspraken uit de ene Google Agenda kopieert naar een andere, door in jouw browser de gewone
+Google Calendar-pagina te bedienen. Dit beleid beschrijft welke gegevens de extensie gebruikt en waar die blijven.</p>
+
+<h2>Wat CopyCal leest</h2>
+<p>Alleen op <code>calendar.google.com</code>, en alleen als jij een run start: de afspraken die in je agenda in beeld staan (titel,
+tijd, locatie, beschrijving en de interne ID van de afspraak). Deelnemers worden niet gekopieerd.</p>
+
+<h2>Wat CopyCal opslaat</h2>
+<ul>
+  <li><b>Instellingen</b> (bronagenda-ID, meestal je e-mailadres, de naam van de doelagenda, je uitsluitingslijst en opties) in
+    <code>chrome.storage.sync</code>. Chrome synchroniseert die via je eigen Google-account tussen je browsers als je Chrome-synchronisatie aan hebt.</li>
+  <li><b>Een lokale index en log</b> (ID's van afspraken en kopieën, titels in het log, gemeten tijden) in <code>chrome.storage.local</code>,
+    alleen op dit apparaat.</li>
+  <li><b>Een markeringsregel</b> (<code>CopyCal…</code> met de ID van het origineel) onderaan de beschrijving van elke kopie, in je eigen
+    doelagenda bij Google.</li>
+</ul>
+
+<h2>Wat CopyCal niet doet</h2>
+<ul>
+  <li>Geen gegevens naar de ontwikkelaar of naar andere servers dan die van Google zelf (de Calendar-pagina die je al gebruikt).</li>
+  <li>Geen analytics, tracking, advertenties of code van buitenaf.</li>
+  <li>Geen verkoop of doorgifte van gegevens aan derden, en geen gebruik voor iets anders dan het kopiëren van je afspraken.</li>
+  <li>Geen uitnodigingen of berichten aan anderen: deelnemers worden nooit meegekopieerd.</li>
+</ul>
+
+<h2>Verwijderen</h2>
+<p>Verwijder je de extensie, dan wist Chrome de lokale index, het log en de instellingen. De kopieën in je doelagenda blijven staan;
+die beheer je zelf in Google Agenda.</p>
+
+<h2>Contact</h2>
+<p>Vragen? Gebruik het contactadres op de pagina van CopyCal in de Chrome Web Store.</p>
+
+<hr>
+<h2 lang="en">In English</h2>
+<p lang="en">CopyCal reads the events shown on calendar.google.com, only when you start a run, and copies them to another of your calendars
+through the Google Calendar page itself. Settings are kept in chrome.storage.sync (synced by Chrome through your own Google account),
+an index and log in chrome.storage.local on this device, and a marker line in each copy's description. No data is sent to the developer
+or any third party; no analytics, no remote code; attendees are never copied. Data is not sold or used for any other purpose.</p>
+</body>
+</html>

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8">
+<!-- Store screenshot mock: a generic week calendar with made-up events, plus CopyCal's own badge and summary card.
+     ?shot=run (copying in progress) or ?shot=done (finished). Rendered at 1280x800 by render.sh. -->
+<style>
+  :root { --src:#1a73e8; --copy:#188038; --line:#e0e3e7; --txt:#3c4043; --muted:#70757a; }
+  * { box-sizing:border-box }
+  html,body { margin:0; width:1280px; height:800px; overflow:hidden; font:13px system-ui,sans-serif; color:var(--txt); background:#fff }
+  .caption { height:104px; background:#202124; color:#fff; display:flex; align-items:center; gap:20px; padding:0 40px }
+  .caption img { width:56px; height:56px }
+  .caption h1 { margin:0; font-size:28px; font-weight:600 }
+  .caption p { margin:4px 0 0; font-size:17px; color:#bdc1c6 }
+  .app { display:flex; height:696px }
+  .side { width:230px; padding:16px; border-right:1px solid var(--line) }
+  .side h3 { font-size:14px; margin:18px 0 8px }
+  .cal { display:flex; align-items:center; gap:10px; margin:7px 0 }
+  .sw { width:16px; height:16px; border-radius:3px }
+  .mini { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; font-size:11px; text-align:center; color:var(--muted) }
+  .mini b { color:var(--txt); font-weight:500 }
+  .mini .wk { background:#e8f0fe; border-radius:10px; color:var(--src) }
+  .main { flex:1; display:flex; flex-direction:column }
+  .top { height:56px; display:flex; align-items:center; gap:16px; padding:0 20px; border-bottom:1px solid var(--line); font-size:20px }
+  .pill { border:1px solid var(--line); border-radius:18px; padding:6px 16px; font-size:14px }
+  .grow { flex:1 }
+  .days { display:grid; grid-template-columns:56px repeat(5,1fr); border-bottom:1px solid var(--line) }
+  .days div { padding:8px 0; text-align:center; font-size:12px; color:var(--muted) }
+  .days b { display:block; font-size:22px; font-weight:400; color:var(--txt) }
+  .grid { position:relative; flex:1; display:grid; grid-template-columns:56px repeat(5,1fr) }
+  .hours div { height:56px; font-size:11px; color:var(--muted); text-align:right; padding-right:8px; transform:translateY(-7px) }
+  .col { position:relative; border-left:1px solid var(--line); background:repeating-linear-gradient(to bottom, transparent 0 55px, var(--line) 55px 56px) }
+  .ev { position:absolute; border-radius:6px; padding:3px 7px; color:#fff; font-size:12px; line-height:1.3; overflow:hidden; border:1px solid #fff }
+  .ev small { display:block; opacity:.9 }
+  .ev.src { background:var(--src) } .ev.copy { background:var(--copy) }
+  .ev.gone { background:#fff; color:var(--copy); border:1.5px dashed var(--copy) }
+  .ev.now { outline:3px solid #d93025; outline-offset:1px }
+  /* CopyCal's own UI, same styles as content.js */
+  #badge { position:fixed; left:8px; bottom:8px; z-index:9; font:13px system-ui,sans-serif; font-variant-numeric:tabular-nums; padding:4px 10px;
+    border-radius:8px; background:#202124; color:#fff; border:1px solid #f28b82; opacity:.95 }
+  #badge div + div { font-size:11px; color:#9aa0a6 }
+  #card { position:fixed; top:150px; left:50%; transform:translateX(-50%); z-index:9; background:#202124; color:#e8eaed; border:1px solid #5f6368;
+    border-radius:12px; box-shadow:0 8px 24px rgba(0,0,0,.45); padding:16px 20px; font:14px/1.5 system-ui,sans-serif; min-width:340px }
+  #card .head { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:8px; font-size:17px; font-weight:600 }
+  #card .hint { margin-top:10px; font-size:12px; color:#9aa0a6 }
+  #card .btns { display:flex; justify-content:flex-end; gap:8px; margin-top:12px }
+  #card button { font:500 14px system-ui,sans-serif; padding:6px 16px; border-radius:16px; background:none; color:#8ab4f8; border:1px solid #5f6368 }
+  #card button.ok { background:#8ab4f8; color:#202124; border:0 }
+</style></head>
+<body>
+<div class="caption"><img src="../images/icon512.png" alt=""><div><h1 id="h1"></h1><p id="sub"></p></div></div>
+<div class="app">
+  <div class="side">
+    <div style="font-size:14px;margin-bottom:10px">december 2026</div>
+    <div class="mini" id="mini"></div>
+    <h3>Mijn agenda's</h3>
+    <div class="cal"><span class="sw" style="background:var(--src)"></span>Werk</div>
+    <div class="cal"><span class="sw" style="background:var(--copy)"></span>Werk (kopie)</div>
+    <div class="cal"><span class="sw" style="background:#8e24aa"></span>Privé</div>
+  </div>
+  <div class="main">
+    <div class="top"><span class="pill">Vandaag</span><span>‹ ›</span><span>december 2026</span><span class="grow"></span><span class="pill">Week ▾</span></div>
+    <div class="days"><div></div><div>MA<b>7</b></div><div>DI<b>8</b></div><div>WO<b>9</b></div><div>DO<b>10</b></div><div>VR<b>11</b></div></div>
+    <div class="grid" id="grid"><div class="hours" id="hours"></div></div>
+  </div>
+</div>
+<script>
+const shot = new URLSearchParams(location.search).get('shot') || 'run';
+const H = 56, FIRST = 8;
+// [day 0-4, start, end, title]; times in hours.
+const events = [
+  [0, 9, 10, 'Teamoverleg'], [0, 13.5, 14.5, '1-op-1 met Sanne'], [1, 10, 11, 'Projectupdate'], [1, 14, 15.5, 'Werksessie roosters'],
+  [2, 9.5, 10.5, 'Stand-up zorgtechnologie'], [2, 15, 16, 'Demo leverancier'], [3, 14, 15, 'Klantgesprek'], [3, 9, 10, 'Sprintreview'],
+  [4, 11, 12, 'Planning Q1'], [4, 13, 14, 'Afstemming ICT'],
+];
+const copied = shot === 'done' ? events.length : 6;   // in 'run': the first six are copied, the seventh is being opened
+document.getElementById('h1').textContent = shot === 'done' ? 'Klaar: elke werkafspraak staat in je eigen agenda' : 'Kopieert je werkafspraken naar je eigen agenda';
+document.getElementById('sub').textContent = shot === 'done'
+  ? 'Verplaatste afspraken worden bijgewerkt, verwijderde krijgen "(verwijderd)" in de titel.'
+  : 'Met titel, tijd, locatie en beschrijving. Nooit met deelnemers: er gaan geen uitnodigingen de deur uit.';
+const hours = document.getElementById('hours');
+for (let h = FIRST; h < FIRST + 11; h++) hours.append(Object.assign(document.createElement('div'), { textContent: h === FIRST ? '' : `${h}:00` }));
+const grid = document.getElementById('grid');
+const cols = [0, 1, 2, 3, 4].map(() => grid.appendChild(Object.assign(document.createElement('div'), { className: 'col' })));
+const fmt = t => `${Math.floor(t)}:${t % 1 ? '30' : '00'}`;
+const add = (d, s, e, title, cls, half) => {
+  const el = Object.assign(document.createElement('div'), { className: `ev ${cls}` });
+  el.style.top = `${(s - FIRST) * H}px`; el.style.height = `${(e - s) * H - 2}px`;
+  el.style.left = half === 2 ? '50%' : '2px'; el.style.right = half === 1 ? '50%' : '6px';
+  el.innerHTML = `${title}<small>${fmt(s)} – ${fmt(e)}</small>`;
+  cols[d].append(el);
+};
+events.forEach(([d, s, e, t], i) => {
+  const done = i < copied;
+  add(d, s, e, t, `src${shot === 'run' && i === copied ? ' now' : ''}`, done ? 1 : 0);
+  if (done) add(d, s, e, t, 'copy', 2);
+});
+if (shot === 'done') add(4, 15, 16, '(verwijderd) Overleg huisvesting', 'gone', 2);
+const mini = document.getElementById('mini');
+'MDWDVZZ'.split('').forEach(c => mini.append(Object.assign(document.createElement('b'), { textContent: c })));
+// December 2026 starts on a Tuesday: 30 Nov, 1–31 Dec, 1–3 Jan; the week of the 7th is highlighted.
+for (let i = -1; i < 34; i++) mini.append(Object.assign(document.createElement('span'), { textContent: i < 0 ? '30' : String(i < 31 ? i + 1 : i - 30), className: i >= 6 && i <= 12 ? 'wk' : '' }));
+if (shot === 'run') {
+  document.body.insertAdjacentHTML('beforeend', `<div id="badge"><div>⏹ CopyCal · periode 1 van 4 · ~48 sec · 7/10 · Klantgesprek</div><div>Druk op Esc (of klik hier) om te stoppen</div></div>`);
+} else {
+  document.body.insertAdjacentHTML('beforeend', `<div id="card"><div class="head">✅ CopyCal voltooid!!
+    <svg width="36" height="36" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="none" stroke="#5f6368" stroke-width="3"/>
+    <circle cx="18" cy="18" r="15" fill="none" stroke="#8ab4f8" stroke-width="3" stroke-dasharray="94.2" stroke-dashoffset="30" transform="rotate(-90 18 18)"/>
+    <text x="18" y="23" text-anchor="middle" fill="#e8eaed" font-size="14">6</text></svg></div>
+    <div>🔀 Copy bijgewerkt: 1/1</div><div>🗑️ Gemarkeerd als verwijderd: 1/1</div><div>✅ Gekopieerd: 9/9</div><div>⏭️ Al gekopieerd: 14</div>
+    <div>🚫 Uitgesloten: 2</div><div>📅 Periodes: 4/4</div><div>⏱️ Duur: 2:41</div>
+    <div class="hint">Kijk in de log voor meer informatie</div><div class="btns"><button>CopyCal</button><button class="ok">OK</button></div></div>`);
+}
+</script>
+</body></html>
