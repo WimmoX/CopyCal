@@ -11,7 +11,7 @@ Alles om CopyCal als **niet-vermeld** item (alleen via de link) te publiceren. J
 | Store-icoon | `store/images/store-icon-128.png` | 128×128 |
 | Screenshots | `store/images/screenshot-1-bezig.png`, `-2-klaar.png`, `-3-instellingen.png` | 1280×800, 1–5 stuks |
 | Kleine promotegel | `store/images/promo-klein-440x280.png` | 440×280, verplicht |
-| Privacybeleid | `store/privacy.html` | moet op een openbare URL staan |
+| Privacybeleid | `store/privacy.html`, online op https://wimmox.github.io/CopyCal/store/privacy.html | openbare URL |
 
 Beelden opnieuw maken: `./store/src/render.sh` (headless Chrome, verzonnen afspraken, geen echte agenda-data).
 
@@ -20,7 +20,7 @@ Beelden opnieuw maken: `./store/src/render.sh` (headless Chrome, verzonnen afspr
 1. Ontwikkelaarsaccount registreren in het dashboard: eenmalig **$5**, met een Google-account naar keuze.
 2. Contact-e-mailadres verifiëren (verplicht voor publiceren).
 3. Handelaarsverklaring (EU): **geen handelaar** (gratis, niet commercieel).
-4. `privacy.html` openbaar hosten en de URL noteren.
+4. Privacybeleid staat via GitHub Pages online (zie hierboven).
 
 ## Tabblad Pakket
 
@@ -74,7 +74,10 @@ Getest met de Nederlandstalige Google Calendar-interface.
 
 **Afbeeldingen:** store-icoon, de drie screenshots (in volgorde 1, 2, 3) en de kleine promotegel. Grote promotegel (marquee) is optioneel: overslaan.
 
-**Extra velden:** officiële URL, homepage-URL en support-URL zijn optioneel. Leeg laten mag; of zet de privacy-URL als homepage.
+**Extra velden:**
+- Homepage-URL: `https://github.com/WimmoX/CopyCal`
+- Support-URL: `https://github.com/WimmoX/CopyCal/issues`
+- Officiële URL: leeg laten
 
 **Content voor volwassenen:** nee.
 
@@ -108,7 +111,7 @@ De extensie werkt uitsluitend op Google Calendar: ze leest de afspraken in beeld
 
 **De drie verklaringen:** alle drie aanvinken (geen verkoop aan derden, geen gebruik buiten het doel, geen kredietbeoordeling).
 
-**Privacybeleid-URL:** de openbare URL van `privacy.html`.
+**Privacybeleid-URL:** `https://wimmox.github.io/CopyCal/store/privacy.html`
 
 ## Tabblad Distributie
 
