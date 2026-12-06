@@ -111,7 +111,7 @@
   function log(line) {
     logLines.push(line);
     logLines = logLines.slice(-300);
-    chrome.storage.local.set({ log: logLines, running });
+    chrome.storage.local.set({ log: logLines });
     if (testMode) console.info(`[CopyCal] ${line}`);
   }
 
@@ -1722,17 +1722,19 @@
       const calIds = [...new Set(visibleEventIds().map(calIdOf).filter(Boolean))];
       return void sendResponse({ names: listCalendars(), calIds });
     }
-    if (msg.type === 'start') startRun(msg.cfg);
-    else if (msg.type === 'stop') emergencyStop();
+    if (msg.type === 'start') return void sendResponse({ started: startRun(msg.cfg) });
     sendResponse({ ok: true });
   });
 
+  // Returns false when a run is already going in this tab.
   function startRun(cfg) {
-    if (running) return;
+    if (running) return false;
+    running = true;
     setBadge('starten…');
     run(cfg)
       .catch(e => log(`❌ ${e.message}`))
       .finally(() => { running = false; setBadge(''); log('■'); });
+    return true;
   }
 
   // Test mode: window.postMessage({ copycal: 'start', dryRun, limit, slow, ahead }) runs with the saved settings;

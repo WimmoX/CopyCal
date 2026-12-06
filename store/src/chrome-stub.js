@@ -4,7 +4,7 @@ window.chrome = {
     sync: { get: async () => ({ source: 'naam@werk.nl', dest: 'Werk (kopie)', exclude: 'Lunch\nReistijd', limit: 0, ahead: 3, delay: 1000,
       dryRun: false, slow: false, descMode: 'weekly', updateMoved: true, verbose: false, copyTasks: true, copyOoo: true, copyFocus: true,
       copyWorkloc: false, testMode: false }), set: async () => {} },
-    local: { get: async () => ({ running: false, log: [
+    local: { get: async () => ({ log: [
       '▶️ Start: week 7 – 13 dec 2026, 3 periodes vooruit',
       '➜ Teamoverleg (ma 09:00) → Werk (kopie) ✅',
       '➜ 1-op-1 met Sanne (ma 13:30) → Werk (kopie) ✅',

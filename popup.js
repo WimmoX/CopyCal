@@ -37,10 +37,11 @@ async function calendarTab() {
   return tab?.url?.startsWith('https://calendar.google.com/') ? tab : null;
 }
 
-function renderLog({ log = [], running = false }) {
+// Start is never disabled: a 'running' flag left in storage by an interrupted run (tab closed or
+// reloaded) used to lock it for good. The content script itself refuses a second run in the same tab.
+function renderLog({ log = [] }) {
   $('log').textContent = log.join('\n');
   $('log').scrollTop = $('log').scrollHeight;
-  $('start').disabled = running;
 }
 
 $('start').addEventListener('click', async () => {
@@ -50,20 +51,16 @@ $('start').addEventListener('click', async () => {
   if (!cfg.source || !cfg.dest) return void ($('status').textContent = 'Vul bron en doel in.');
   const tab = await calendarTab();
   if (!tab) return void ($('status').textContent = 'Open eerst Google Calendar in dit tabblad.');
-  await chrome.storage.local.set({ log: ['Starten…'], running: false });
+  await chrome.storage.local.set({ log: ['Starten…'] });
   try {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-    await chrome.tabs.sendMessage(tab.id, { type: 'start', cfg });
+    const { started } = await chrome.tabs.sendMessage(tab.id, { type: 'start', cfg });
+    if (started === false) return void ($('status').textContent = 'Er loopt al een run in dit tabblad. Esc stopt hem.');
     // Out of the way while it runs; the summary card in Calendar reports the result.
     window.close();
   } catch (e) {
     $('status').textContent = `Fout bij starten: ${e.message}`;
   }
-});
-
-$('stop').addEventListener('click', async () => {
-  const tab = await calendarTab();
-  if (tab) chrome.tabs.sendMessage(tab.id, { type: 'stop' }).catch(() => {});
 });
 
 $('copyLog').addEventListener('click', async () => {
@@ -74,7 +71,7 @@ $('copyLog').addEventListener('click', async () => {
 
 for (const k of Object.keys(DEFAULTS)) $(k).addEventListener('change', () => chrome.storage.sync.set(readSettings()));
 chrome.storage.onChanged.addListener((_, area) => {
-  if (area === 'local') chrome.storage.local.get(['log', 'running']).then(renderLog);
+  if (area === 'local') chrome.storage.local.get('log').then(renderLog);
 });
 
 async function loadCalendars() {
@@ -105,4 +102,4 @@ for (const pick of [$('sourcePick'), $('destPick')]) {
 $('version').textContent = `v${chrome.runtime.getManifest().version}`;
 loadSettings();
 loadCalendars();
-chrome.storage.local.get(['log', 'running']).then(renderLog);
+chrome.storage.local.get('log').then(renderLog);
