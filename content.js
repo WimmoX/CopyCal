@@ -214,7 +214,8 @@
   // Fallback: the start from the popup's date line ("Maandag, 2 november⋅08:30 – 10:00" /
   // "Monday, November 2⋅8:30 – 10:00am"). The year comes from the view date in the URL (/r/week/2026/11/2).
   function startFromWhen(when) {
-    const [datePart, timePart = ''] = when.toLowerCase().split('⋅');
+    // A multi-day timed event has no "⋅": its times sit next to the dates ("21 dec, 09:00 – 23 dec, 17:00").
+    const [datePart, timePart = when.includes('⋅') ? '' : when] = when.toLowerCase().split('⋅');
     const month = MONTHS.findIndex(names => names.some(n => datePart.includes(n)));
     const day = Number(datePart.match(/\b(\d{1,2})\b/)?.[1]);
     if (month < 0 || !day) return null;
@@ -231,6 +232,31 @@
     if (!t[0][3] && t[1] && hour > to24(Number(t[1][1]), t[1][3])) hour -= 12;
     date.setHours(hour, Number(t[0][2]));
     return { date, allDay: false };
+  }
+
+  // The end from the popup's date line, for events that span days: "21 – 29 december 2026" (all day,
+  // inclusive), "28 december 2026 – 3 januari 2027", "December 21 – 29, 2026", or with times next to the dates.
+  // Null when the line has no end date of its own (a single day, possibly with "⋅09:00 – 10:00").
+  function endFromWhen(when, start) {
+    const parts = when.toLowerCase().split('⋅')[0].split(/\s[–-]\s/);
+    if (parts.length < 2) return null;
+    const right = parts[parts.length - 1];
+    const time = right.match(/(\d{1,2}):(\d{2})\s*(am|pm)?/);
+    const plain = right.replace(/\d{1,2}:\d{2}\s*(am|pm)?/g, '');
+    const day = Number(plain.match(/\b(\d{1,2})\b/)?.[1]);
+    if (!day) return null;
+    const findMonth = t => MONTHS.findIndex(names => names.some(n => t.includes(n)));
+    let month = findMonth(plain);
+    if (month < 0) month = findMonth(parts[0]);
+    if (month < 0) month = start.date.getMonth();
+    const year = Number(plain.match(/\b(\d{4})\b/)?.[1]) || start.date.getFullYear();
+    const end = new Date(year, month, day);
+    if (end < new Date(start.date.getFullYear(), start.date.getMonth(), start.date.getDate())) end.setFullYear(year + 1);
+    if (time) {
+      const h = Number(time[1]);
+      end.setHours(time[3] === 'pm' && h < 12 ? h + 12 : time[3] === 'am' && h === 12 ? 0 : h, Number(time[2]));
+    }
+    return end;
   }
 
   function visibleEventIds() {
@@ -645,15 +671,18 @@
     const lang = document.documentElement.lang || navigator.language;
     const fmtDate = d => new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short', year: 'numeric' }).format(d);
     const fmtTime = d => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(d);
+    // Events that span days carry their own end date (inclusive for all day); otherwise it's the start day.
+    const spanEnd = endFromWhen(when, start);
     if (start.allDay) {
       await typeInto(field(FIELD.startDate), fmtDate(start.date), 'datum');
       // The default new event can run past midnight (late in the evening), which makes "all day" two days.
-      await typeInto(field(FIELD.endDate), fmtDate(start.date), 'einddatum');
+      await typeInto(field(FIELD.endDate), fmtDate(spanEnd || start.date), 'einddatum');
       return;
     }
-    const t = [...when.split('⋅')[1].matchAll(/(\d{1,2}):(\d{2})/g)];
-    const end = new Date(start.date);
-    if (t[1]) {
+    const t = [...(when.split('⋅')[1] || '').matchAll(/(\d{1,2}):(\d{2})/g)];
+    let end = new Date(start.date);
+    if (spanEnd) end = spanEnd;
+    else if (t[1]) {
       end.setHours(Number(t[1][1]), Number(t[1][2]));
       if (end <= start.date) end.setDate(end.getDate() + 1); // past midnight
     } else end.setMinutes(end.getMinutes() + 30);
