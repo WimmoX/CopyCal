@@ -110,7 +110,8 @@
 
   function log(line) {
     logLines.push(line);
-    logLines = logLines.slice(-300);
+    // Room for a long run (many periods ahead); the popup's "Kopieer log" must have it all.
+    if (logLines.length > 5000) logLines = [logLines[0], '… (begin van het log ingekort)', ...logLines.slice(-4998)];
     chrome.storage.local.set({ log: logLines });
     if (testMode) console.info(`[CopyCal] ${line}`);
   }
