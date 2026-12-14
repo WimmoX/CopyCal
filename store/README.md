@@ -24,7 +24,7 @@ Beelden opnieuw maken: `./store/src/render.sh` (headless Chrome, verzonnen afspr
 
 ## Tabblad Pakket
 
-Upload `dist/copycal-0.36.0.zip`.
+Upload de nieuwste `dist/copycal-<versie>.zip`.
 
 ## Tabblad Winkelvermelding (Store listing)
 
