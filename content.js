@@ -1359,7 +1359,10 @@
     const chips = new Map(ids.map(id => [id, chipInfo(id)]));
     const destChip = [...chips.values()].find(c =>
       c.parts.some(p => p.toLowerCase() === destName || p.toLowerCase().endsWith(`: ${destName}`)));
-    let destId = destChip ? calOf(destChip.id) : null;
+    // A period without any copies in view yet: fall back to the id learned earlier (this run or a previous one),
+    // so the quick scan and the search for moved copies still run. A chip in view always wins.
+    const { destIds = {} } = await chrome.storage.local.get('destIds');
+    let destId = destChip ? calOf(destChip.id) : destIds[destName] || null;
     // Unless the diagnostic log is on, chips are checked before opening: copies in the destination and
     // excluded titles need no popup. Destination chips are only opened for slots a source still needs.
     const quick = !cfg.verbose && !!destId;
@@ -1495,6 +1498,7 @@
       log(`⏹️ Gestopt tijdens scan (${items.length}/${ids.length} gescand), hier niets gekopieerd.`);
       return {};
     }
+    if (destId && destIds[destName] !== destId) await chrome.storage.local.set({ destIds: { ...destIds, [destName]: destId } });
     log(`${skippedUnopened} overgeslagen zonder openen (andere agenda's) · doel-ID: ${destId || 'nog niet gezien'}`);
     if (quick) log(`Zonder openen: ${preCopied} al gekopieerd · ${items.filter(i => i.pre && i.cal === 'excluded').length} uitgesloten · ` +
       `${items.filter(i => i.pre && i.kind).length} niet aangevinkte typen · ${destLater.length} in doel`);
@@ -1626,7 +1630,7 @@
     if (cfg.updateMoved) todo.push(...descChanged.map(c => ({ ...c, cal: 'replace', hit: c.hits[0] })));
     todo.push(...updates);
     const count = cal => items.filter(i => i.cal === cal).length;
-    log(`Bron: ${sources.length + preCopied} · al gekopieerd/dubbel: ${alreadyCopied} · doel: ${quick ? destLater.length : destKeys.size} · uitgesloten: ${count('excluded')} · nieuw aan te maken: ${sources.filter(i => i.kind).length} · niet aangevinkte typen: ${Object.keys(KINDS).map(count).reduce((a, b) => a + b)} · overig: ${count('other')}${updates.length ? ` · locatie bijwerken: ${updates.length}` : ''}${changed.length ? ` · verplaatst/gewijzigd: ${changed.length}` : ''}`);
+    log(`Bron: ${sources.length + preCopied} · al gekopieerd/dubbel: ${alreadyCopied} · doel: ${quick ? destLater.length : destKeys.size} · uitgesloten: ${count('excluded')} · nieuw aan te maken: ${todo.filter(i => i.cal === 'source').length} · niet aangevinkte typen: ${Object.keys(KINDS).map(count).reduce((a, b) => a + b)} · overig: ${count('other')}${updates.length ? ` · locatie bijwerken: ${updates.length}` : ''}${changed.length ? ` · verplaatst/gewijzigd: ${changed.length}` : ''}`);
     if (cfg.limit > 0 && todo.length > cfg.limit) {
       todo = todo.slice(0, cfg.limit);
       log(`Limiet: eerste ${cfg.limit} worden gekopieerd.`);
